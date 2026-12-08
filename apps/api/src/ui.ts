@@ -642,9 +642,9 @@ export const INBOX_HTML = `<!DOCTYPE html>
      человек прочитает числа. */
   .plan{height:4px;border-radius:3px;background:var(--panel2);margin-top:4px;overflow:hidden}
   .plan i{display:block;height:100%;border-radius:3px;min-width:2px}
-  .plan i.ok{background:var(--ok, #16a34a)}
-  .plan i.mid{background:#ca8a04}
-  .plan i.bad{background:#dc2626}
+  .plan i.ok{background:var(--good-dot)}
+  .plan i.mid{background:var(--warn-dot)}
+  .plan i.bad{background:var(--crit)}
   .bars{display:flex;gap:8px;align-items:flex-end;overflow-x:auto;padding-bottom:4px}
   /* Не .col: это имя уже занято общим правилом с колонкой по
      вертикали, и столбики от него вставали друг под друга. */
@@ -655,7 +655,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   /* Два цвета и никакой легенды внутри столбика: подпись под графиком
      объясняет их один раз, а не двадцать. */
   .bar i.in,b.in{background:var(--brand1);color:var(--brand1)}
-  .bar i.out,b.out{background:var(--ok, #16a34a);color:var(--ok, #16a34a)}
+  .bar i.out,b.out{background:var(--good-dot);color:var(--good-dot)}
   .bar span{font-size:10px;color:var(--t3);white-space:nowrap}
 
   /* Матрица доступов: люди по строкам, каналы и папки по столбцам.
@@ -1131,14 +1131,14 @@ export const INBOX_HTML = `<!DOCTYPE html>
      что все отвечают. Текст подрезан: под длинным постом обсуждение
      начиналось бы на втором экране. */
   .postcard{align-self:stretch;display:flex;gap:10px;flex:none;margin:0 0 10px;
-    padding:10px;border:1px solid var(--b1);border-radius:12px;background:var(--s2)}
+    padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
   .postcard img{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
   .postcard .pc{min-width:0;display:flex;flex-direction:column;gap:3px}
   .postcard .pch{font-size:11px;font-weight:600;color:var(--t3);
     text-transform:uppercase;letter-spacing:.03em}
   .postcard .pct{font-size:13px;color:var(--t1);white-space:pre-wrap;
     overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
-  .postcard a{font-size:12px;color:var(--a1)}
+  .postcard a{font-size:12px;color:var(--link)}
   .mwrap{max-width:min(460px,76%)}
   /* Серия сообщений подряд: угол к отправителю поджат не только снизу,
      но и сверху у всех, кроме первого. Так три реплики подряд читаются
