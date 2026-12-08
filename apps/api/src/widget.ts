@@ -680,6 +680,18 @@ export interface WidgetDeps {
   ) => Promise<string | null>;
 }
 
+/**
+ * Кому можно показывать наши страницы в рамке, когда речь о Zoho.
+ *
+ * Список один на виджет в карточке и на веб-вкладку с кабинетом: это
+ * одни и те же дата-центры, и разойтись двум спискам — значит получить
+ * клиента из Австралии, у которого виджет открылся, а вкладка нет.
+ */
+export const ZOHO_FRAME_ANCESTORS =
+  'frame-ancestors https://*.zoho.com https://*.zoho.eu https://*.zoho.in ' +
+  'https://*.zoho.com.au https://*.zoho.jp https://*.zoho.com.cn https://*.zohocloud.ca ' +
+  'https://*.zoho.sa';
+
 export function registerWidget(app: FastifyInstance, opts: WidgetDeps): void {
   // Карточки в этих двух известны рамке, поэтому страница собирается
   // один раз; у Битрикса номер карточки приходит запросом, и подстановка
@@ -693,12 +705,7 @@ export function registerWidget(app: FastifyInstance, opts: WidgetDeps): void {
       .type('text/html; charset=utf-8')
       // Виджет открывается внутри рамки Zoho — заголовок, запрещающий
       // показ в рамке, сломал бы его. Разрешаем только домены Zoho.
-      .header(
-        'content-security-policy',
-        "frame-ancestors https://*.zoho.com https://*.zoho.eu https://*.zoho.in " +
-          "https://*.zoho.com.au https://*.zoho.jp https://*.zoho.com.cn https://*.zohocloud.ca " +
-          'https://*.zoho.sa',
-      )
+      .header('content-security-policy', ZOHO_FRAME_ANCESTORS)
       .header('cache-control', 'no-store, must-revalidate')
       .send(ZOHO_PAGE),
   );

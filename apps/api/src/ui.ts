@@ -2883,6 +2883,43 @@ function toast(text){
 }
 
 /**
+ * Кабинет открыт внутри чужой страницы — веб-вкладкой в Zoho CRM.
+ *
+ * Спросить об этом у родителя нельзя: он на другом домене, и браузер
+ * бросает исключение на любое обращение к нему. Само исключение и есть
+ * ответ — к своему окну доступ не закрывают.
+ */
+var IN_FRAME = (function(){
+  try { return window.self !== window.top } catch (e) { return true }
+})();
+
+/**
+ * Уйти на чужой адрес: вход в Zoho, Facebook, Pipedrive, страница оплаты.
+ *
+ * В обычной вкладке это переход на месте. Внутри рамки так нельзя:
+ * страницы входа запрещают показывать себя в рамке, и на месте кабинета
+ * человек увидел бы серый прямоугольник без единого слова. Там
+ * открываем новую вкладку, а кабинет остаётся где был.
+ *
+ * Отвечает, ушла ли эта страница: если нет, кнопку надо вернуть в
+ * рабочее состояние — иначе она крутится вечно.
+ */
+function leave(url){
+  if (!IN_FRAME){ location.href = url; return true }
+  var w = null;
+  try { w = window.open('', '_blank') } catch (e) {}
+  if (!w){
+    toast(L('Браузер не дав відкрити нову вкладку. Дозвольте спливаючі вікна для Rozmovio.'));
+    return false;
+  }
+  // Чужой странице незачем держать ссылку на наше окно.
+  try { w.opener = null } catch (e) {}
+  w.location.href = url;
+  toast(L('Продовжуйте в новій вкладці, що відкрилась.'));
+  return false;
+}
+
+/**
  * Состояние бота в этом диалоге.
  *
  * Бот может молчать по трём разным причинам, и для оператора это
@@ -6804,8 +6841,9 @@ function billPay(plan, btn){
          витрине, и вернуть оттуда человека на витрину значит показать
          ему форму входа при живой сессии в соседней вкладке. */
       if (d.payUrl) {
-        window.location.href = d.payUrl +
-          (d.payUrl.indexOf('?') >= 0 ? '&' : '?') + 'back=' + encodeURIComponent(location.origin);
+        var gone = leave(d.payUrl +
+          (d.payUrl.indexOf('?') >= 0 ? '&' : '?') + 'back=' + encodeURIComponent(location.origin));
+        if (!gone) busy(btn, false);
         return null;
       }
       return paddleReady(d).then(function(){
@@ -7957,6 +7995,9 @@ function openChannel(id){
 /** Адрес виджета: тот же сервер, на котором открыто приложение. */
 function WIDGET_URL(){ return location.origin + '/widget' }
 
+/** Адрес кабинета для веб-вкладки Zoho: ему разрешено жить в рамке Zoho. */
+function ZOHO_TAB_URL(){ return location.origin + '/app/zoho' }
+
 /**
  * Провайдеры, которых мы умеем спрашивать.
  *
@@ -8486,6 +8527,26 @@ function pageIntegrations(){
             L('і додати <b>Rozmovio</b>. Те саме для модуля <b>Ліди</b>.</li>') +
             '</ol></div></div>'
           : '') +
+
+        /* Вкладка стоит после виджета: виджет отвечает на вопрос «что
+           писал этот клиент», вкладка — «кто сейчас ждёт ответа». Это
+           два разных места в Zoho, и ставят их по отдельности. */
+        (list.length
+          ? L('<div class="pg-sec"><h3>Rozmovio вкладкою в меню Zoho</h3><div class="card">') +
+            L('<div class="int-s" style="white-space:normal;line-height:1.7">Усі розмови всередині Zoho CRM — без другого вікна. ') +
+            L('Віджет у картці показує листування з одним клієнтом, вкладка — кабінет цілком.</div>') +
+            '<ol class="steps" style="margin-top:10px">' +
+            L('<li>У Zoho CRM: <b>Налаштування</b> (шестерня) → <b>Customization</b> → ') +
+            '<b>Modules and Fields</b> → <b>Web Tabs</b> → <b>+ New Tab</b>.</li>' +
+            L('<li>Tab Name — <b>Rozmovio</b>, джерело (Source) — <b>Links</b>.</li>') +
+            L('<li>У поле адреси вставте: <code id="wturl">') + esc(ZOHO_TAB_URL()) + '</code> ' +
+            L('<button class="ghost mini" id="wtcopy">Скопіювати</button></li>') +
+            L('<li>У <b>Web Tab Access</b> позначте профілі, яким вкладку видно, і натисніть <b>Save</b>.</li>') +
+            '</ol>' +
+            L('<div class="hint" style="margin-top:10px">Перший раз у вкладці треба увійти своєю поштою, як у звичайному кабінеті. ') +
+            L('Сповіщення браузера всередині Zoho не приходять: сторінкам у рамці браузер їх не дозволяє.</div>') +
+            '</div></div>'
+          : '') +
         '</div>';
       wireCrm();
       return;
@@ -8809,7 +8870,8 @@ function wireCrm(){
 
     if (el('zGo')) el('zGo').onclick = function(){
       busy(el('zGo'), true);
-      api('/settings/zoho/start').then(function(r){ location.href = r.url })
+      api('/settings/zoho/start')
+        .then(function(r){ if (!leave(r.url)) busy(el('zGo'), false) })
         .catch(function(){
           busy(el('zGo'), false);
           say('zErr', L('Не вдалося почати підключення'));
@@ -8818,6 +8880,9 @@ function wireCrm(){
 
     if (el('wcopy')) el('wcopy').onclick = function(){
       copyText(el('wurl').textContent);
+    };
+    if (el('wtcopy')) el('wtcopy').onclick = function(){
+      copyText(el('wturl').textContent);
     };
 
     Array.prototype.forEach.call(pageBox().querySelectorAll('[data-zcheck]'), function(b){
@@ -8915,7 +8980,7 @@ function wireCrm(){
     if (el('pdInstall')) el('pdInstall').onclick = function(){
       busy(el('pdInstall'), true);
       api('/settings/pipedrive/start')
-        .then(function(r){ location.href = r.url })
+        .then(function(r){ if (!leave(r.url)) busy(el('pdInstall'), false) })
         .catch(function(e){
           var p = e.payload || {};
           el('pdErr').textContent = p.error === 'app_not_configured'
@@ -8945,10 +9010,20 @@ function wireCrm(){
 
 /** Копирование с запасным способом: буфер недоступен без https. */
 function copyText(text){
-  if (navigator.clipboard){
-    navigator.clipboard.writeText(text).then(function(){ toast(L('Скопійовано')) });
+  /* Внутри рамки Zoho буфер обмена закрыт: браузер отдаёт его только
+     странице верхнего уровня. Отказ приходит не исключением, а
+     отклонённым обещанием — без запасного пути кнопка молча ничего не
+     делала бы, а человек вставлял бы в Zoho то, что скопировал раньше. */
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text)
+      .then(function(){ toast(L('Скопійовано')) })
+      .catch(function(){ copyTextOld(text) });
     return;
   }
+  copyTextOld(text);
+}
+
+function copyTextOld(text){
   var t = document.createElement('textarea');
   t.value = text; document.body.appendChild(t); t.select();
   document.execCommand('copy'); document.body.removeChild(t);
@@ -9068,7 +9143,8 @@ function readMetaHash(){
 
 function startMeta(){
   busy(el('metaGo'), true);
-  api('/settings/channels/meta/start').then(function(r){ location.href = r.url })
+  api('/settings/channels/meta/start')
+    .then(function(r){ if (!leave(r.url)) busy(el('metaGo'), false) })
     .catch(function(e){
       busy(el('metaGo'), false);
       var p = (e && e.payload) || {};

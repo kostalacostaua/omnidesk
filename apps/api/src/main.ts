@@ -63,7 +63,7 @@ import { mailRenewed } from './mail-notice.js';
 
 import { registerLanding, landingPage } from './landing.js';
 import { registerZoho } from './zoho.js';
-import { registerWidget } from './widget.js';
+import { registerWidget, ZOHO_FRAME_ANCESTORS } from './widget.js';
 import { registerDocs } from './openapi.js';
 import { registerAi } from './ai.js';
 import { registerNotify } from './notify.js';
@@ -1154,6 +1154,27 @@ app.get('/', async (req, reply) => {
   return sendUi(req, reply);
 });
 app.get('/app', sendUi);
+
+/**
+ * Кабинет целиком внутри Zoho CRM — веб-вкладка в верхнем меню.
+ *
+ * Виджет в карточке показывает переписку с одним клиентом. Вкладка —
+ * это всё рабочее место: список диалогов, ответы, карточка. Оператор,
+ * который весь день сидит в Zoho, не держит рядом второе окно.
+ *
+ * Страница та же самая, что и по /app. Адрес отдельный по той же
+ * причине, что и у панели Pipedrive: у рамки свой список разрешённых
+ * родителей, и он должен стоять в ответе ровно этого адреса. Когда
+ * основной кабинет закроется от показа в чужих рамках, вкладки в Zoho
+ * продолжат работать — их адрес уже другой.
+ */
+app.get('/app/zoho', async (_req, reply: FastifyReply) =>
+  reply
+    .type('text/html; charset=utf-8')
+    .header('content-security-policy', ZOHO_FRAME_ANCESTORS)
+    .header('cache-control', 'no-store, must-revalidate')
+    .send(INBOX_HTML),
+);
 
 /**
  * Английская страница живёт по своему адресу.
