@@ -17,6 +17,8 @@ import {
   META_LOGIN_SCOPES,
   COMMENT_SUBSCRIBED_FIELDS,
   PAGE_SUBSCRIBED_FIELDS,
+  commentAccess,
+  type CommentAccess,
   MetaApiError,
   decryptJson,
   graphGet,
@@ -3073,9 +3075,22 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
             : null,
         }));
 
+        // Комментарии предлагаем только тому, кто получил на них
+        // разрешения. Не получилось спросить — считаем, что не получил:
+        // личка от этого не страдает, а мёртвый канал не заводится.
+        const comments = await graphGet<unknown>('me/permissions', {
+          limit: '100',
+          access_token: long.access_token,
+        })
+          .then(commentAccess)
+          .catch((err: unknown) => {
+            app.log.warn({ error: (err as Error).message }, 'Не удалось узнать разрешения Facebook');
+            return commentAccess(null);
+          });
+
         const pickId = randomUUID();
         // Токены страниц в Redis — только зашифрованными и на 15 минут.
-        const blob = encryptJson(masterKey, st.t, { tenantId: st.t, pages }).toString('base64');
+        const blob = encryptJson(masterKey, st.t, { tenantId: st.t, pages, comments }).toString('base64');
         await meta.redis.set(pickKey(pickId), blob, 'EX', 900);
         return back(`meta-pick=${pickId}`);
       } catch (err) {
@@ -3085,17 +3100,28 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
     },
   );
 
-  async function loadPick(id: string, tenantId: string): Promise<PickPage[] | null> {
+  interface Pick {
+    pages: PickPage[];
+    comments: CommentAccess;
+  }
+
+  async function loadPick(id: string, tenantId: string): Promise<Pick | null> {
     if (!meta) return null;
     const blob = await meta.redis.get(pickKey(id));
     if (!blob) return null;
     try {
-      const data = decryptJson<{ tenantId: string; pages: PickPage[] }>(
+      const data = decryptJson<{ tenantId: string; pages: PickPage[]; comments?: CommentAccess }>(
         masterKey,
         tenantId,
         Buffer.from(blob, 'base64'),
       );
-      return data.tenantId === tenantId ? data.pages : null;
+      if (data.tenantId !== tenantId) return null;
+      // Выбор, сохранённый до этой версии, про комментарии ничего не
+      // знает. Он живёт пятнадцать минут — проще не предлагать.
+      return {
+        pages: data.pages,
+        comments: { page: data.comments?.page === true, instagram: data.comments?.instagram === true },
+      };
     } catch {
       // Расшифровка ключом другого тенанта не проходит — чужой выбор не виден.
       return null;
@@ -3105,11 +3131,12 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
   app.get<{ Params: { id: string } }>('/settings/channels/meta/pick/:id', async (req, reply) => {
     const auth = requireAuth(req);
     if (!auth) return reply.code(401).send(auth401);
-    const pages = await loadPick(req.params.id, auth.tenantId);
-    if (!pages) return reply.code(404).send({ error: 'expired' });
+    const pick = await loadPick(req.params.id, auth.tenantId);
+    if (!pick) return reply.code(404).send({ error: 'expired' });
     // Токены не отдаём в браузер: только то, по чему страницу узнают.
     return {
-      pages: pages.map((p) => ({ id: p.id, name: p.name, picture: p.picture, instagram: p.ig })),
+      pages: pick.pages.map((p) => ({ id: p.id, name: p.name, picture: p.picture, instagram: p.ig })),
+      comments: pick.comments,
     };
   });
 
@@ -3128,14 +3155,23 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
     const auth = requireAuth(req);
     if (!auth) return reply.code(401).send(auth401);
     if (!meta) return reply.code(503).send({ error: 'meta_unavailable' });
-    const pages = await loadPick(req.params.id, auth.tenantId);
-    if (!pages) return reply.code(404).send({ error: 'expired' });
+    const pick = await loadPick(req.params.id, auth.tenantId);
+    if (!pick) return reply.code(404).send({ error: 'expired' });
+    const pages = pick.pages;
 
     const results: Array<{ page: string; type: string; ok: boolean; error?: string }> = [];
 
-    for (const sel of req.body?.pages ?? []) {
-      const page = pages.find((p) => p.id === sel.id);
+    for (const raw of req.body?.pages ?? []) {
+      const page = pages.find((p) => p.id === raw.id);
       if (!page) continue;
+
+      // Галочку в запросе можно прислать и без кнопки на экране. Что
+      // этому входу не выдано, того здесь нет, что бы ни пришло.
+      const sel = {
+        ...raw,
+        messengerComments: raw.messengerComments === true && pick.comments.page,
+        instagramComments: raw.instagramComments === true && pick.comments.instagram,
+      };
 
       type PickType = 'messenger' | 'instagram' | 'messenger_comments' | 'instagram_comments';
       const wanted: Array<{ type: PickType; externalId: string; name: string }> = [];

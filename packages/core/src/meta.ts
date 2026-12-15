@@ -162,6 +162,47 @@ export const META_LOGIN_SCOPES = [
 ];
 
 /**
+ * Что нужно, чтобы работать с комментариями.
+ *
+ * Отдельный список, а не «всё, что после седьмой строки»: личку Meta
+ * одобрила раньше комментариев, и до одобрения второго набора человек
+ * без роли в приложении этих разрешений при входе не получает. Канал
+ * комментариев, заведённый без них, выглядит подключённым и молчит.
+ */
+export const COMMENT_SCOPES = {
+  page: ['pages_read_user_content', 'pages_manage_engagement'],
+  instagram: ['instagram_manage_comments'],
+};
+
+/** Какие комментарии этому входу доступны. */
+export interface CommentAccess {
+  page: boolean;
+  instagram: boolean;
+}
+
+/**
+ * Разобрать ответ me/permissions.
+ *
+ * Спрашиваем у Meta, что человек выдал на самом деле, а не помним, что
+ * просили: просили одно, одобрено другое, а на экране входа человек мог
+ * снять галочку. Пустой или непонятный ответ значит «не выдано» —
+ * лучше не показать комментарии тому, у кого они есть, чем завести
+ * мёртвый канал тому, у кого их нет.
+ */
+export function commentAccess(reply: unknown): CommentAccess {
+  const rows = (reply as { data?: unknown } | null | undefined)?.data;
+  const granted = new Set<string>();
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      const r = row as { permission?: unknown; status?: unknown } | null;
+      if (r && typeof r.permission === 'string' && r.status === 'granted') granted.add(r.permission);
+    }
+  }
+  const all = (need: string[]) => need.every((p) => granted.has(p));
+  return { page: all(COMMENT_SCOPES.page), instagram: all(COMMENT_SCOPES.instagram) };
+}
+
+/**
  * Пост, под которым идёт разговор.
  *
  * Комментарий сам по себе не читается: «а дешевле бывает?» — это ответ

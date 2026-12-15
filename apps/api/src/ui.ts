@@ -9158,6 +9158,7 @@ function showMetaPick(id){
   box.innerHTML = L('<div class="empty">Завантажую сторінки...</div>');
   api('/settings/channels/meta/pick/' + id).then(function(d){
     var pages = d.pages || [];
+    var cm = d.comments || {};
     if (!pages.length){
       S.metaPick = null;
       box.innerHTML = L('<div class="err">У цього акаунта Facebook немає сторінок, або під час входу ') +
@@ -9175,17 +9176,26 @@ function showMetaPick(id){
               (p.instagram.username ? ' @' + esc(p.instagram.username) : '') + '</label>'
             : L(' &nbsp; <span class="muted">Instagram до сторінки не привʼязаний</span>')) +
           /* Комментарии по умолчанию не отмечены: это отдельная лента и
-             отдельная работа, и включать её молча за человека незачем. */
-          '<div style="margin-top:4px">' +
-          L('<label><input type="checkbox" data-mp="') + esc(p.id) +
-            L('" data-k="messengerComments"> Коментарі під постами</label>') +
-          (p.instagram
-            ? L(' &nbsp; <label><input type="checkbox" data-mp="') + esc(p.id) +
-              L('" data-k="instagramComments"> Коментарі в Instagram</label>')
+             отдельная работа, и включать её молча за человека незачем.
+             А предлагаем их только тому входу, которому Meta выдала на
+             них разрешения: канал без разрешений выглядит подключённым
+             и молчит, и человек ищет поломку у себя. */
+          (cm.page || (cm.instagram && p.instagram)
+            ? '<div style="margin-top:4px">' +
+              (cm.page
+                ? L('<label><input type="checkbox" data-mp="') + esc(p.id) +
+                  L('" data-k="messengerComments"> Коментарі під постами</label>')
+                : '') +
+              (cm.instagram && p.instagram
+                ? L(' &nbsp; <label><input type="checkbox" data-mp="') + esc(p.id) +
+                  L('" data-k="instagramComments"> Коментарі в Instagram</label>')
+                : '') +
+              '</div>'
             : '') +
-          '</div>' +
           '</div></div></div>';
       }).join('') +
+      (cm.page || cm.instagram ? ''
+        : L('<div class="hint" style="margin-top:8px">Коментарі поки недоступні: Meta ще не видала Rozmovio дозвіл на них.</div>')) +
       L('<div class="row2" style="margin-top:10px"><button id="metaSave">Підключити вибране</button></div>') +
       '<div class="err" id="metaErr"></div>';
     if (S.metaError){ el('metaErr').textContent = S.metaError; S.metaError = null; }
