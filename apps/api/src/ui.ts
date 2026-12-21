@@ -2594,6 +2594,12 @@ export const INBOX_HTML = `<!DOCTYPE html>
     overflow:hidden;font-size:12.5px;line-height:1.4;opacity:.75;padding:1px 0 1px 9px;
     margin:0 0 6px}
   .quote b{font-size:12px;opacity:1}
+
+  /* Ручное подключение WhatsApp — под спойлером, вторым путём. */
+  .wamanual{margin-top:14px}
+  .wamanual summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);padding:4px 0}
+  .wamanual summary:hover{color:var(--t1)}
+  .wamanual[open] summary{margin-bottom:10px}
   /* ═══ По прототипу: конец ═══ */
 </style>
 </head>
@@ -7892,6 +7898,145 @@ function gwWatch(id){
  * тех, у кого есть роль в нём. Сказать об этом надо до того, как
  * человек нажмёт «увійти» и получит отказ без объяснения.
  */
+/* ── WhatsApp через вход в Facebook ──────────────────────────────────
+   Окно Meta открывает их собственный скрипт; другого поддерживаемого
+   способа нет. Грузим его только на странице каналов и только тем, у
+   кого сервер умеет вход, — остальной кабинет чужого кода не видит. */
+function canWaSignup(){ return !!(ME && ME.can && ME.can.waSignup) }
+
+var WA_SIGN = null;      // что сервер сказал про приложение и конфигурацию
+var WA_SDK_FAIL = false; // скрипт Facebook не загрузился
+var waSession = null;    // какой номер выбран: приходит сообщением из окна
+
+function waSdk(){
+  if (!WA_SIGN || window.FB || document.getElementById('fbsdk')) return;
+  window.fbAsyncInit = function(){
+    window.FB.init({ appId: WA_SIGN.appId, autoLogAppEvents: false, xfbml: false,
+      version: WA_SIGN.graphVersion });
+  };
+  var s = document.createElement('script');
+  s.id = 'fbsdk';
+  s.async = true;
+  s.defer = true;
+  s.crossOrigin = 'anonymous';
+  s.src = 'https://connect.facebook.net/en_US/sdk.js';
+  s.onerror = function(){ WA_SDK_FAIL = true; s.remove() };
+  document.head.appendChild(s);
+}
+
+/* Сообщение принимаем только от самого Facebook. Проверка по хвосту
+   строки пропустила бы и «notfacebook.com», поэтому сверяем хост
+   целиком или как поддомен. */
+function fromFacebook(origin){
+  var o = String(origin || '');
+  if (o.indexOf('https://') !== 0) return false;
+  var h = o.slice(8);
+  return h === 'facebook.com' || h.slice(-13) === '.facebook.com';
+}
+
+window.addEventListener('message', function(ev){
+  if (!fromFacebook(ev.origin) || typeof ev.data !== 'string') return;
+  var d;
+  try { d = JSON.parse(ev.data) } catch(e){ return }
+  if (!d || d.type !== 'WA_EMBEDDED_SIGNUP' || !d.data) return;
+  if (d.data.phone_number_id || d.data.waba_id){
+    waSession = {
+      phoneNumberId: String(d.data.phone_number_id || ''),
+      wabaId: String(d.data.waba_id || ''),
+      event: String(d.event || '')
+    };
+  }
+});
+
+function wireWaSignup(){
+  var btn = el('waFb'), err = el('waFbErr');
+  /* Скрипт подгружаем заранее, а не по нажатию: окно, открытое не
+     прямо из обработчика нажатия, браузер считает всплывающим и
+     блокирует. */
+  api('/settings/channels/whatsapp/signup')
+    .then(function(r){ WA_SIGN = r; waSdk() })
+    .catch(function(){});
+
+  btn.onclick = function(){
+    err.textContent = '';
+    /* Внутри рамки чужого сайта окно Facebook не откроется: отправляем
+       человека в кабинет в отдельной вкладке. */
+    if (IN_FRAME){ leave(location.origin + '/app'); return }
+    if (WA_SDK_FAIL){
+      WA_SDK_FAIL = false;
+      waSdk();
+      err.textContent = L('Браузер не завантажив вікно Facebook. Часто його блокує розширення проти реклами: вимкніть його для цього сайту і натисніть ще раз.');
+      return;
+    }
+    if (!WA_SIGN || !window.FB){
+      waSdk();
+      err.textContent = L('Вікно Facebook ще завантажується. Натисніть ще раз за кілька секунд.');
+      return;
+    }
+    waSession = null;
+    window.FB.login(function(resp){
+      var code = resp && resp.authResponse && resp.authResponse.code;
+      if (!code){ err.textContent = L('Вхід не завершено: Facebook не повернув дозвіл.'); return }
+      /* Код живёт тридцать секунд — шлём сразу, с тем, что окно успело
+         сообщить о номере. Не успело — сервер спросит у маркера сам. */
+      busy(btn, true);
+      api('/settings/channels/whatsapp/signup', { method:'POST', body:{
+        code: code,
+        phoneNumberId: waSession ? waSession.phoneNumberId : '',
+        wabaId: waSession ? waSession.wabaId : '',
+        event: waSession ? waSession.event : ''
+      }}).then(waSigned).catch(function(e){
+        err.textContent = ((e.payload||{}).detail) || L('Не вдалося підключити');
+        busy(btn, false);
+      });
+    }, { config_id: WA_SIGN.configId, response_type: 'code', override_default_response_type: true,
+         extras: { setup: {}, version: 'v4' } });
+  };
+}
+
+function waSigned(r){
+  var btn = el('waFb'), err = el('waFbErr');
+  if (!btn || !err) return;
+  if (r && r.pick){
+    /* В аккаунте несколько номеров, а окно не сказало, какой выбран. */
+    busy(btn, false);
+    el('waFbPick').innerHTML = '<div class="sub" style="white-space:normal;margin-top:10px">' +
+      L('В акаунті кілька номерів. Який підключити?') + '</div>' +
+      (r.numbers || []).map(function(n){
+        return '<button class="ghost mini" style="margin:6px 6px 0 0" data-wapick="' + esc(n.id) + '">' +
+          esc(n.phone || n.name || n.id) + '</button>';
+      }).join('');
+    Array.prototype.forEach.call(el('waFbPick').querySelectorAll('[data-wapick]'), function(b){
+      b.onclick = function(){
+        busy(b, true);
+        api('/settings/channels/whatsapp/signup/pick', { method:'POST',
+          body:{ pick: r.pick, phoneNumberId: b.dataset.wapick } })
+          .then(waSigned)
+          .catch(function(e){
+            err.textContent = ((e.payload||{}).detail) || L('Не вдалося підключити');
+            busy(b, false);
+          });
+      };
+    });
+    return;
+  }
+  if (r && (r.registerError || r.subscribeError)){
+    /* Канал заведён, но работать будет не полностью. Молчать нельзя:
+       снаружи это выглядит как «подключено», а причину потом ищут
+       неделю. */
+    busy(btn, false);
+    el('waFbPick').innerHTML = '';
+    err.textContent = r.registerError
+      ? L('Номер додано, але Meta не зареєструвала його в Cloud API: надсилати з нього поки не вийде.') +
+        ' [' + r.registerError + ']'
+      : L('Номер підключено, але акаунт WhatsApp не підписався на застосунок: вхідні не надходитимуть.') +
+        ' [' + r.subscribeError + ']';
+    return;
+  }
+  toast(L('WhatsApp підключено'));
+  tabChannels();
+}
+
 function metaBeta(){
   return L('<div class="warnbox">Канал у закритому тесті: застосунок проходить перевірку Meta. ') +
     L('До її завершення підключити можуть лише запрошені акаунти — напишіть нам, додамо вас ') +
@@ -8086,7 +8231,21 @@ function tabChannels(){
       '<div class="tile"><div class="t1"><div class="chico whatsapp">' + chIcon('whatsapp') + '</div>' +
       L('<div><div class="ttl">WhatsApp Business</div><div class="sub">Номер компанії через Cloud API</div></div></div>') +
       /* Плашки «закритий тест» здесь больше нет: разрешения WhatsApp
-         Meta одобрила, и подключить номер может любой клиент. */
+         Meta одобрила, и подключить номер может любой клиент.
+
+         Главный путь — вход через Facebook: человек выбирает номер в
+         окне Meta, а маркер, подписку и регистрацию мы делаем сами.
+         Маркер руками остаётся под спойлером — для тех, у кого номер
+         уже заведён через системного пользователя. Пока сервер входа
+         не умеет, плитка выглядит как раньше. */
+      (canWaSignup()
+        ? '<div class="sub" style="white-space:normal">' +
+            L('Увійдіть через Facebook і виберіть номер у вікні Meta. Доступ, підписку на повідомлення і реєстрацію номера ми налаштуємо самі.') +
+          '</div>' +
+          '<div class="acts"><button id="waFb">' + L('Увійти через Facebook') + '</button></div>' +
+          '<div class="err" id="waFbErr"></div><div id="waFbPick"></div>' +
+          '<details class="wamanual"><summary>' + L('Підключити вручну маркером') + '</summary>'
+        : '') +
       L('<div class="sub" style="white-space:normal">Потрібні токен і <b>Phone number ID</b> з кабінету ') +
       L('Meta for Developers: розділ WhatsApp → API Setup. Там же вкажіть адресу вебхука ') +
       L('(вона у розділі «Інтеграції»).</div>') +
@@ -8097,7 +8256,7 @@ function tabChannels(){
       L('<div class="acts"><button id="waGo">Підключити</button></div>') +
       L('<div class="hint">Поза вікном 24 годин WhatsApp дозволяє лише погоджені шаблони — ') +
       L('вони підтягнуться з вашого акаунта самі.</div>') +
-      '<div class="err" id="waErr"></div></div>' +
+      '<div class="err" id="waErr"></div>' + (canWaSignup() ? '</details>' : '') + '</div>' +
 
       '<div class="tile"><div class="t1"><div class="chico custom">' + chIcon('custom') + '</div>' +
       L('<div><div class="ttl">Власний канал</div><div class="sub">Ваш бот або будь-який інший код</div></div></div>') +
@@ -8159,6 +8318,8 @@ function tabChannels(){
           busy(el('wcGo'), false);
         });
     };
+
+    if (el('waFb')) wireWaSignup();
 
     if (el('waGo')) el('waGo').onclick = function(){
       el('waErr').textContent = '';

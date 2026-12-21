@@ -1,6 +1,6 @@
 import { channelListScope, folderScope } from './scope.js';
 import { mailboxWhy, verifyMailbox } from './mailbox.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -95,7 +95,12 @@ export interface SettingsDeps {
   /* Номерной WhatsApp устроен так же: вход выполняет служба сессий, а
      api ставит задачу и отдаёт состояние из Redis. */
   wa?: { redis: Redis; loginQueue: Queue<WaLoginJob> };
-  meta?: { appId: string; appSecret: string; appUrl: string; stateSecret: string; redis: Redis; configId?: string };
+  meta?: {
+    appId: string; appSecret: string; appUrl: string; stateSecret: string; redis: Redis;
+    configId?: string;
+    /** Конфигурация «WhatsApp Embedded Signup» во «Входе через Facebook для бизнеса». */
+    waConfigId?: string;
+  };
   /** Ключ Resend: домены почтовых каналов живут в нашем аккаунте. */
   resendApiKey?: string;
   resendRoot?: string;
@@ -234,7 +239,9 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
     /* Что умеет этот сервер. Интерфейс по этому решает, показывать ли
        карточку подключения: форма, которая не может сработать, хуже
        отсутствующей формы. */
-    const can = { emailChannel: deps.emailChannel === true, mailbox: deps.mailboxSmtp === true };
+    const can = { emailChannel: deps.emailChannel === true, mailbox: deps.mailboxSmtp === true,
+      // Номер WhatsApp можно подключить входом в Facebook, без маркера руками.
+      waSignup: Boolean(deps.meta?.waConfigId) };
 
     return { tenant, access, ...data, platform, can };
   });
@@ -607,25 +614,38 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
    * Подключение номера WhatsApp.
    *
    * Через Cloud API: номер живёт в аккаунте WhatsApp Business клиента, а
-   * мы получаем к нему постоянный токен. Embedded Signup — «войти через
-   * Facebook и выбрать номер» — требует проверки приложения в Meta, и до
-   * неё подключение идёт токеном: так клиент может начать работать
-   * сегодня, а не через две недели ожидания.
+   * мы получаем к нему постоянный токен. Путей два, и оба сходятся в
+   * одной функции: маркер, вписанный руками, и маркер, полученный входом
+   * в Facebook (Embedded Signup, ниже). Ручной путь остаётся запасным —
+   * для тех, у кого номер уже заведён через системного пользователя.
    *
    * Проверяем номер сразу: спрашиваем у Meta, чей он и как выглядит.
    * Иначе неверный идентификатор выясняется в момент, когда оператор
    * отвечает клиенту, — то есть слишком поздно.
    */
-  app.post<{
-    Body: { token?: string; phoneNumberId?: string; displayName?: string; wabaId?: string };
-  }>(
-    '/settings/channels/whatsapp',
-    async (req, reply) => {
-      const auth = requireAuth(req);
-      if (!auth) return reply.code(401).send(auth401);
+  interface WaConnectBody {
+    token?: string; phoneNumberId?: string; displayName?: string; wabaId?: string;
+  }
 
-      const token = (req.body?.token ?? '').trim();
-      const phoneNumberId = (req.body?.phoneNumberId ?? '').trim();
+  app.post<{ Body: WaConnectBody }>('/settings/channels/whatsapp', async (req, reply) => {
+    const auth = requireAuth(req);
+    if (!auth) return reply.code(401).send(auth401);
+    return connectWaNumber(auth, req.body ?? {}, reply);
+  });
+
+  /* Отступ тела функции оставлен прежним, на уровень глубже обычного:
+     так правка видна как одна новая обёртка, а не как двести
+     изменённых строк проверенного кода. */
+  async function connectWaNumber(
+    auth: { tenantId: string; userId: string },
+    body: WaConnectBody,
+    reply: FastifyReply,
+    /** PIN двухэтапной проверки, если номер регистрировали мы: хранится рядом с маркером. */
+    pin?: string,
+  ) {
+    {
+      const token = (body.token ?? '').trim();
+      const phoneNumberId = (body.phoneNumberId ?? '').trim();
       if (!token || !phoneNumberId) {
         return reply.code(400).send({ error: 'token_and_number_required' });
       }
@@ -657,7 +677,7 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
        * такого поля нет, а проверка токена возвращает список объектов,
        * на которые выданы права.
        */
-      let waba: string | null = (req.body?.wabaId ?? '').trim() || null;
+      let waba: string | null = (body.wabaId ?? '').trim() || null;
       let subscribe: string | null = null;
       try {
         /**
@@ -754,7 +774,7 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
 
       const channelId = owner?.channel_id ?? randomUUID();
       const title =
-        req.body?.displayName?.trim() ||
+        body.displayName?.trim() ||
         number.verified_name ||
         number.display_phone_number ||
         'WhatsApp';
@@ -775,7 +795,9 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
             phoneNumberId,
             // pageId и pageToken — общие имена для всех каналов Meta:
             // отправка ходит через один и тот же код.
-            encryptJson(masterKey, auth.tenantId, { pageId: phoneNumberId, pageToken: token }),
+            encryptJson(masterKey, auth.tenantId, {
+              pageId: phoneNumberId, pageToken: token, ...(pin ? { pin } : {}),
+            }),
             JSON.stringify({
               phone: number.display_phone_number ?? null,
               verifiedName: number.verified_name ?? null,
@@ -801,8 +823,214 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
         /** Пусто — всё в порядке. Иначе входящие не придут, и это надо сказать. */
         subscribeError: subscribe,
       };
+    }
+  }
+
+  /**
+   * WhatsApp через вход в Facebook (Embedded Signup).
+   *
+   * Человек нажимает кнопку, в окне Meta выбирает или создаёт аккаунт
+   * WhatsApp Business и номер, и окно отдаёт странице одноразовый код.
+   * Код живёт тридцать секунд, поэтому страница шлёт его сюда сразу.
+   * Здесь он меняется на маркер клиента, номер регистрируется в Cloud
+   * API, а дальше всё идёт той же дорогой, что и с маркером, вписанным
+   * руками: проверка номера, подписка аккаунта на наши вебхуки, запись
+   * канала.
+   *
+   * Какой номер выбран, окно сообщает странице отдельным сообщением.
+   * Оно может не дойти (закрыли окно на последнем шаге, браузер срезал
+   * событие) — тогда спрашиваем у самого маркера, на какой аккаунт он
+   * выдан, и берём его номера. Один номер подключаем сразу; если их
+   * несколько, маркер ждёт выбора в Redis пятнадцать минут.
+   */
+  const waPickKey = (id: string) => `wa:signup:${id}`;
+  const onlyDigits = (v: unknown) => String(v ?? '').replace(/[^0-9]/g, '');
+
+  app.get('/settings/channels/whatsapp/signup', async (req, reply) => {
+    const auth = requireAuth(req);
+    if (!auth) return reply.code(401).send(auth401);
+    const m = deps.meta;
+    if (!m?.waConfigId) return reply.code(503).send({ error: 'wa_signup_unavailable' });
+    // Идентификаторы приложения и конфигурации не секрет: они и так
+    // уходят в окно входа Facebook в адресной строке.
+    return { appId: m.appId, configId: m.waConfigId, graphVersion: GRAPH_VERSION };
+  });
+
+  /** Регистрация номера в Cloud API. Возвращает PIN, если ставили его мы, и причину, если не вышло. */
+  async function registerWaNumber(
+    token: string,
+    phoneNumberId: string,
+  ): Promise<{ pin?: string; error?: string }> {
+    try {
+      const now = await graphGet<{ status?: string }>(phoneNumberId, {
+        access_token: token,
+        fields: 'status',
+      });
+      // Уже на связи — регистрировать нечего, а попыток у Meta десять
+      // на номер за трое суток, и тратить их впустую нельзя.
+      if (String(now.status ?? '').toUpperCase() === 'CONNECTED') return {};
+    } catch {
+      /* состояние не отдали — пробуем зарегистрировать */
+    }
+    // Шесть цифр, первая не ноль. Этот PIN становится PIN двухэтапной
+    // проверки номера, поэтому его надо сохранить.
+    const pin = String(100000 + (randomBytes(4).readUInt32BE(0) % 900000));
+    try {
+      await graphPost(
+        `${phoneNumberId}/register`,
+        { access_token: token },
+        { messaging_product: 'whatsapp', pin },
+      );
+      return { pin };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'register_failed' };
+    }
+  }
+
+  app.post<{
+    Body: { code?: string; phoneNumberId?: string; wabaId?: string; event?: string };
+  }>('/settings/channels/whatsapp/signup', async (req, reply) => {
+    const auth = requireAuth(req);
+    if (!auth) return reply.code(401).send(auth401);
+    const m = deps.meta;
+    if (!m?.waConfigId) return reply.code(503).send({ error: 'wa_signup_unavailable' });
+
+    const code = (req.body?.code ?? '').trim();
+    if (!code) return reply.code(400).send({ error: 'code_required' });
+
+    let token = '';
+    try {
+      // Без redirect_uri: код выдан окну, открытому из страницы, а не
+      // переходом браузера, и Meta сверяет его только с приложением.
+      const got = await graphGet<{ access_token?: string }>('oauth/access_token', {
+        client_id: m.appId,
+        client_secret: m.appSecret,
+        code,
+      });
+      token = got.access_token ?? '';
+      if (!token) throw new Error('Meta не повернула маркер');
+    } catch (err) {
+      return reply.code(400).send({
+        error: 'exchange_failed',
+        detail: err instanceof Error ? err.message : 'Meta не прийняла код',
+      });
+    }
+
+    let phoneNumberId = onlyDigits(req.body?.phoneNumberId);
+    let wabaId = onlyDigits(req.body?.wabaId);
+
+    if (!phoneNumberId) {
+      let numbers: Array<{ id: string; phone: string | null; name: string | null }> = [];
+      try {
+        if (!wabaId) {
+          const debug = await graphGet<DebugTokenReply>('debug_token', {
+            input_token: token,
+            access_token: `${m.appId}|${m.appSecret}`,
+          });
+          wabaId = wabaFromDebug(debug) ?? '';
+        }
+        if (wabaId) {
+          const list = await graphGet<{
+            data?: Array<{ id?: string; display_phone_number?: string; verified_name?: string }>;
+          }>(`${wabaId}/phone_numbers`, {
+            access_token: token,
+            fields: 'id,display_phone_number,verified_name',
+          });
+          numbers = (list.data ?? [])
+            .filter((n) => n.id)
+            .map((n) => ({
+              id: String(n.id),
+              phone: n.display_phone_number ?? null,
+              name: n.verified_name ?? null,
+            }));
+        }
+      } catch (err) {
+        return reply.code(400).send({
+          error: 'numbers_failed',
+          detail: err instanceof Error ? err.message : 'Meta не віддала номери акаунта',
+        });
+      }
+      if (!numbers.length) {
+        return reply.code(400).send({
+          error: 'no_numbers',
+          detail: 'У вибраному акаунті WhatsApp Business немає номера. Додайте номер у вікні Meta і спробуйте ще раз.',
+        });
+      }
+      if (numbers.length > 1) {
+        const id = randomBytes(18).toString('base64url');
+        // Маркер в Redis — только зашифрованным и на 15 минут, как и
+        // маркеры страниц при входе для Instagram и Messenger.
+        const blob = encryptJson(masterKey, auth.tenantId, {
+          u: auth.userId, token, wabaId, ids: numbers.map((n) => n.id),
+        }).toString('base64');
+        await m.redis.set(waPickKey(id), blob, 'EX', 15 * 60);
+        return { pick: id, numbers };
+      }
+      phoneNumberId = numbers[0]!.id;
+    }
+
+    return finishWaSignup(auth, reply, token, phoneNumberId, wabaId, req.body?.event);
+  });
+
+  app.post<{ Body: { pick?: string; phoneNumberId?: string } }>(
+    '/settings/channels/whatsapp/signup/pick',
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (!auth) return reply.code(401).send(auth401);
+      const m = deps.meta;
+      if (!m?.waConfigId) return reply.code(503).send({ error: 'wa_signup_unavailable' });
+
+      const key = waPickKey(String(req.body?.pick ?? ''));
+      const raw = await m.redis.get(key);
+      let kept: { u: string; token: string; wabaId: string; ids: string[] } | null = null;
+      try {
+        // Ключ шифрования привязан к организации: чужой выбор здесь
+        // просто не расшифруется.
+        if (raw) kept = decryptJson(masterKey, auth.tenantId, Buffer.from(raw, 'base64'));
+      } catch {
+        kept = null;
+      }
+      // Чужой или просроченный выбор отвечает одинаково: гадать, что из
+      // двух, незачем, а различие подсказало бы, что ключ существует.
+      if (!kept || kept.u !== auth.userId) {
+        return reply.code(410).send({ error: 'pick_expired', detail: 'Час вибору минув. Увійдіть через Facebook ще раз.' });
+      }
+      const phoneNumberId = onlyDigits(req.body?.phoneNumberId);
+      if (!kept.ids.includes(phoneNumberId)) {
+        return reply.code(400).send({ error: 'number_not_offered' });
+      }
+      await m.redis.del(key);
+      return finishWaSignup(auth, reply, kept.token, phoneNumberId, kept.wabaId, undefined);
     },
   );
+
+  async function finishWaSignup(
+    auth: { tenantId: string; userId: string },
+    reply: FastifyReply,
+    token: string,
+    phoneNumberId: string,
+    wabaId: string,
+    event: string | undefined,
+  ) {
+    // Номер, который остаётся в приложении WhatsApp Business (общий
+    // режим), в Cloud API не регистрируют: регистрация выбила бы его
+    // из приложения на телефоне.
+    const shared = String(event ?? '').includes('BUSINESS_APP');
+    const reg = shared ? {} : await registerWaNumber(token, phoneNumberId);
+    if (reg.error) {
+      app.log.warn({ phoneNumberId }, 'Номер WhatsApp не зарегистрирован в Cloud API: ' + reg.error);
+    }
+
+    const out = await connectWaNumber(
+      auth,
+      { token, phoneNumberId, ...(wabaId ? { wabaId } : {}) },
+      reply,
+      reg.pin,
+    );
+    // Функция уже ответила отказом сама — добавлять к нему нечего.
+    if (reply.sent) return out;
+    return { ...(out as Record<string, unknown>), registerError: reg.error ?? null };
+  }
 
   /**
    * Одобренные шаблоны номера.

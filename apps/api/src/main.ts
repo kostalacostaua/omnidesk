@@ -837,6 +837,9 @@ registerSettings(app, {
           stateSecret: JWT_SECRET,
           redis,
           ...(process.env['META_LOGIN_CONFIG_ID'] ? { configId: process.env['META_LOGIN_CONFIG_ID'] } : {}),
+          // Конфигурация «WhatsApp Embedded Signup». Пока её нет, номер
+          // WhatsApp подключается только маркером, вписанным руками.
+          ...(process.env['META_WA_CONFIG_ID'] ? { waConfigId: process.env['META_WA_CONFIG_ID'] } : {}),
         },
       }
     : {}),
