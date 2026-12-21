@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
   CRM_SETTINGS_DEFAULT,
+  parseSla,
   parseCrmSettings,
   recordEvent,
   systemStatusFor,
@@ -169,6 +170,17 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
 
     const limit = Math.min(Math.max(Number(q.limit ?? 60) || 60, 1), 200);
 
+    /*
+     * Очередь. В открытых первым стоит тот, кто ждёт дольше всех, а не
+     * тот, кто написал последним: по свежести наверху оказывался
+     * клиент, которому только что ответили, а тот, кто ждёт сорок
+     * минут, уезжал вниз с каждым новым сообщением.
+     *
+     * В закрытых и в поиске порядок прежний, по свежести: там ищут
+     * разговор, а не решают, кому отвечать.
+     */
+    const queue = q.status === 'open' && !(q.q && q.q.trim());
+
     const rows = await withTenant(pool, auth.tenantId, async (db) => {
       const { rows } = await db.query(
         `SELECT c.id, c.status, c.status_id, c.last_message_at, c.unread_count, c.tags,
@@ -185,14 +197,29 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
                 -- Они стоят последними в ленте, но разговора не двигают.
                 (SELECT m.content->>'text' FROM messages m
                   WHERE m.conversation_id = c.id AND m.kind = 'message'
-                  ORDER BY m.sent_at DESC LIMIT 1) AS preview
+                  ORDER BY m.sent_at DESC LIMIT 1) AS preview,
+                -- С какого момента клиент ждёт: первое его сообщение
+                -- после нашего последнего ответа. Пусто — последнее
+                -- слово за нами или разговор закрыт. Считается по тому,
+                -- кто сказал последним, а не по «непрочитано»: открыть
+                -- диалог и не ответить — это всё ещё «клиент ждёт».
+                CASE WHEN c.status = 'resolved' THEN NULL ELSE
+                  (SELECT min(m.sent_at) FROM messages m
+                    WHERE m.conversation_id = c.id AND m.kind = 'message'
+                      AND m.direction = 'in'
+                      AND m.sent_at > coalesce(
+                        (SELECT max(o.sent_at) FROM messages o
+                          WHERE o.conversation_id = c.id AND o.kind = 'message'
+                            AND o.direction = 'out'),
+                        '-infinity'::timestamptz))
+                END AS waiting_since
            FROM conversations c
            JOIN contacts ct ON ct.id = c.contact_id
            JOIN channels ch ON ch.id = c.channel_id
            LEFT JOIN users u ON u.id = c.assignee_id
            LEFT JOIN conversation_statuses cs ON cs.id = c.status_id
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-          ORDER BY c.last_message_at DESC NULLS LAST
+          ORDER BY ${queue ? 'waiting_since ASC NULLS LAST, ' : ''}c.last_message_at DESC NULLS LAST
           LIMIT ${limit}`,
         params,
       );
@@ -216,12 +243,23 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
            count(*) FILTER (WHERE c.status <> 'resolved' AND c.assignee_id = $1) AS mine,
            count(*) FILTER (WHERE c.status <> 'resolved' AND c.assignee_id IS NULL) AS unassigned,
            count(*) FILTER (WHERE c.status = 'resolved')                         AS closed,
-           coalesce(sum(c.unread_count) FILTER (WHERE c.status <> 'resolved'), 0) AS unread
+           coalesce(sum(c.unread_count) FILTER (WHERE c.status <> 'resolved'), 0) AS unread,
+           -- Ждут ответа: в открытом разговоре последнее слово за клиентом.
+           count(*) FILTER (WHERE c.status <> 'resolved' AND
+             (SELECT m.direction FROM messages m
+               WHERE m.conversation_id = c.id AND m.kind = 'message'
+               ORDER BY m.sent_at DESC LIMIT 1) = 'in')                          AS waiting
          FROM conversations c
          WHERE ${channelScope('c.channel_id', '$1')}`,
         [auth.userId],
       );
-      return rows[0] ?? {};
+      // Обещанное время первого ответа: по нему список решает, кто уже
+      // ждёт дольше обещанного. Ноль — ничего не обещали.
+      const { rows: t } = await db.query<{ sla: unknown }>(
+        `SELECT sla FROM tenants WHERE id = $1 LIMIT 1`,
+        [auth.tenantId],
+      );
+      return { ...(rows[0] ?? {}), promise_minutes: parseSla(t[0]?.sla).firstReplyMinutes };
     });
 
     return { counts: row };

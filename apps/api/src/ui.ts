@@ -104,9 +104,9 @@ export const INBOX_HTML = `<!DOCTYPE html>
      уезжает под неё, и человек видит переписку, но не видит, куда
      писать. dvh считает видимую часть, а при открытой клавиатуре
      высоту доставляет visualViewport (см. fitHeight). */
-  #app{display:none;grid-template-columns:76px 348px minmax(0,1fr) 320px;height:100vh;height:100dvh}
-  #app.no-card{grid-template-columns:76px 348px minmax(0,1fr)}
-  #app[data-view="bots"]{grid-template-columns:76px minmax(0,1fr)}
+  #app{display:none;grid-template-columns:84px 372px minmax(0,1fr) 320px;height:100vh;height:100dvh}
+  #app.no-card{grid-template-columns:84px 372px minmax(0,1fr)}
+  #app[data-view="bots"]{grid-template-columns:84px minmax(0,1fr)}
   #app[data-view="bots"] #list,#app[data-view="bots"] #thread,
   #app[data-view="bots"] #card{display:none}
   #app[data-view="chats"] #bots{display:none}
@@ -117,7 +117,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
      выезжает поверх переписки по нажатию на имя клиента — там же, где
      на широком экране она и стоит, справа. */
   #cardVeil,#cardX{display:none}
-  @media(max-width:1180px){#app{grid-template-columns:76px 336px minmax(0,1fr)}
+  @media(max-width:1180px){#app{grid-template-columns:84px 340px minmax(0,1fr)}
     #app #card{display:none}
     /* Кнопка «Клієнт» прячет третью колонку, а третьей колонки здесь
        уже нет: карточка выезжает поверх переписки по нажатию на имя.
@@ -974,7 +974,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .rpseg button{height:30px;padding:0 12px;border:0;border-radius:7px;background:transparent;
     color:var(--t2);font-size:13px;font-weight:500;box-shadow:none;white-space:nowrap}
   .rpseg button:hover{color:var(--t1);background:var(--hover)}
-  .rpseg button.on{background:var(--rail);color:#fff;font-weight:600}
+  .rpseg button.on{background:var(--accent);color:var(--on-accent);font-weight:600}
   .rpbar .fbtn{height:38px;border-radius:10px;background:var(--solid);
     border:1px solid var(--line2);font-size:13px;font-weight:500;color:var(--t2)}
   .rpbar .fbtn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
@@ -1276,6 +1276,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
      подложка отделяет их от полей, которые править можно. */
   #card .kv2{font-size:13px;gap:8px 12px;background:var(--panel3);border-radius:12px;
     padding:14px}
+  #card .kv2:empty{display:none}
   #card .tag{height:26px;padding:0 10px;border-radius:999px;background:var(--accent-soft);
     color:var(--accent);font-size:12px;font-weight:500}
   /* Кнопки в карточке — по левому краю и по содержимому: растянутая на
@@ -1372,7 +1373,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   #app:not([data-view="chats"]) #list,
   #app:not([data-view="chats"]) #thread,
   #app:not([data-view="chats"]) #card{display:none}
-  #app:not([data-view="chats"]){grid-template-columns:76px minmax(0,1fr)}
+  #app:not([data-view="chats"]){grid-template-columns:84px minmax(0,1fr)}
   #app:not([data-view="chats"]) #page{display:block}
   /* Колонка уже прежней: строка длиной во весь экран читается плохо,
      а на широком мониторе содержимое расползалось по краям. */
@@ -2000,6 +2001,33 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .iq{border-radius:50%;border-color:transparent;background:var(--panel2)}
   .fbtn{border-radius:var(--rf)}
 
+  /* Очередь. Счётчик ожидающих рядом с заголовком, две группы в
+     списке и таймер в строке вместо времени последнего сообщения:
+     оператору важно не «когда написали», а «сколько уже ждут». */
+  .lhead .top{justify-content:flex-start}
+  .lhead .lacts{margin-left:auto}
+  .wchip{font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:var(--rf);
+    background:var(--panel2);white-space:nowrap;margin-left:10px;flex:none}
+  .qgrp{padding:14px 20px 6px;font-size:12.5px;font-weight:600;color:var(--t2);
+    display:flex;gap:8px}
+  .qgrp span{color:var(--t3);font-variant-numeric:tabular-nums}
+  .wt{min-width:4.2em;text-align:center;font-size:12.5px;font-weight:600;padding:4px 10px;
+    border-radius:var(--rf);background:var(--panel2);white-space:nowrap;flex:none;
+    font-variant-numeric:tabular-nums;transition:background-color .4s ease,color .4s ease}
+  /* На выбранной строке заливка та же, что у плашек: без этого время
+     и метки в ней теряли фон и читались как голый текст. */
+  .conv.on .wt,.conv.on .chip:not(.st){background:var(--panel)}
+  .wt.hot,.conv.on .wt.hot{background:var(--attention);color:#2A0E02}
+  /* Точка перед именем: ждёт, и разговор ещё никто не открывал. */
+  .conv.waiting.unread .nm::before{content:"";display:inline-block;width:9px;height:9px;
+    border-radius:50%;background:var(--attention);margin-right:7px;vertical-align:1px}
+  .wl{align-self:stretch;display:flex;align-items:center;gap:10px;font-size:12.5px;
+    font-weight:600;color:var(--attention);padding:8px 0 2px}
+  .wl::before,.wl::after{content:"";flex:1;height:1px;
+    background:color-mix(in srgb,var(--attention) 40%,transparent)}
+  .wl .wt,.wl .wt.hot{background:none;color:inherit;padding:0;min-width:0}
+  .wl i{font-style:normal;font-weight:500;color:var(--t3)}
+
   /* Строка списка. Разделительной линии нет: строки отделяет воздух,
      а выбранную — заливка. Полоса слева у выбранной была третьим
      признаком одного и того же. */
@@ -2030,7 +2058,34 @@ export const INBOX_HTML = `<!DOCTYPE html>
      «готово». Чёрный переключатель читался как выключенный. */
   .sw:checked{background:var(--grad)}
 
+  /* Карточка клиента: разделы — серые плашки, а не полосы, отбитые
+     линиями. Подписи разделов обычным регистром: заглавные с
+     разрядкой кричали громче самих данных. */
+  #card .chead{border-bottom:0;padding:22px 18px 12px}
+  #card .sec{border-bottom:0;margin:0 12px 10px;padding:14px;background:var(--panel2);
+    border-radius:18px;gap:10px}
+  #card .sec:last-child{padding-bottom:14px;margin-bottom:14px}
+  #card .sh{letter-spacing:0;text-transform:none;font-size:12.5px;font-weight:600;color:var(--t2)}
+
   @media(min-width:821px){
+    /* Крупнее. Прежний кегль подбирался под плотную таблицу; панели с
+       воздухом между ними при том же кегле выглядели полупустыми.
+       Ширина колонок задана там же, где и раньше, в начале файла:
+       правило для телефона обязано стоять после всех, кто задаёт
+       колонки, и второе место с колонками его бы обогнало. */
+    body{font-size:14px}
+    #rail .logo{width:44px;height:44px;border-radius:15px}
+    .rbtn{width:68px;padding:9px 0 7px;font-size:11px;gap:4px}
+    .rbtn svg{width:21px;height:21px}
+    .lhead b{font-size:20px}
+    .lsearch{height:44px}
+    .lsearch input,.lsearch input:hover,.lsearch input:focus{height:42px;font-size:15px}
+    .seg button{height:36px;font-size:13.5px}
+    .conv .nm{font-size:15px}
+    .conv .pv{font-size:13.5px}
+    .m{font-size:15px}
+    .thead .nm{font-size:16.5px}
+    .composer textarea,.composer textarea:hover,.composer textarea:focus{font-size:15px}
     #app{gap:10px;padding:10px 10px 10px 0;background:var(--bg)}
     #list,#thread,#card{border:0;border-radius:var(--r5);background:var(--panel);
       box-shadow:var(--lift)}
@@ -2148,7 +2203,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   <div id="list">
     <div class="lhead">
       <div class="top"><button class="burg" id="burgList" data-icon="menu"
-          aria-label="Розділи" data-ta></button><b data-t>Чати</b>
+          aria-label="Розділи" data-ta></button><b data-t>Черга</b><span class="wchip" id="waitChip" style="display:none"></span>
         <div class="lacts">
           <button class="iq" id="fToggle" data-icon="filter"
             aria-label="Фільтри" data-ta></button>
@@ -2521,32 +2576,55 @@ function query(){
 }
 
 /*
- * Правый знак в строке: сколько непрочитано или сколько ждут.
+ * Сколько клиент ждёт.
  *
- * До четверти часа человеку важно «сколько сообщений», после —
- * «насколько я опоздал»: счётчик 3 рядом с диалогом, который лежит
- * сорок минут, говорит не о том. Непрочитанное здесь и значит
- * «никто даже не открыл»: как только диалог открыли, счётчик гаснет.
+ * Ждёт тот, за кем последнее слово: сервер отдаёт момент его первого
+ * сообщения после нашего ответа. Раньше «ждёт» считалось по
+ * непрочитанному и только после четверти часа — и стоило открыть
+ * диалог, не ответив, как он переставал значиться ожидающим.
+ *
+ * Время идёт на экране само, раз в секунду, и в разметку списка не
+ * попадает: иначе список перерисовывался бы целиком на каждый тик, а
+ * он сравнивает разметку как раз затем, чтобы этого не делать.
+ *
+ * Оранжевым таймер становится, когда ждут дольше обещанного. Обещание
+ * берётся из настроек компании; не обещали ничего — через четверть
+ * часа, как было раньше.
  */
 var WAIT_FROM = 15 * 60000;
+var PROMISE = 0;
+var waitTimer = null;
 
-function waitedFor(c){
-  if (!(c.unread_count > 0) || !c.last_message_at) return 0;
-  var ms = Date.now() - new Date(c.last_message_at).getTime();
-  return ms > WAIT_FROM ? ms : 0;
+function waitText(ms){
+  var sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 3600){
+    var r = sec % 60;
+    return Math.floor(sec / 60) + ':' + (r < 10 ? '0' : '') + r;
+  }
+  var h = Math.floor(sec / 3600);
+  if (h < 24) return h + L(' год') + ' ' + Math.floor(sec % 3600 / 60) + L(' хв');
+  return Math.floor(h / 24) + L(' дн');
 }
 
-function waitWord(ms){
-  var m = Math.round(ms / 60000);
-  if (m < 60) return m + L(' хв');
-  var h = Math.floor(m / 60);
-  return h < 24 ? h + L(' год') : Math.floor(h / 24) + L(' дн');
+function waitHot(ms){
+  return ms > (PROMISE > 0 ? PROMISE * 60000 : WAIT_FROM);
 }
 
+function tickWaits(){
+  var now = Date.now();
+  var nodes = document.querySelectorAll('.wt[data-since]');
+  for (var i = 0; i < nodes.length; i++){
+    var n = nodes[i];
+    var ms = now - new Date(n.getAttribute('data-since')).getTime();
+    var t = waitText(ms);
+    if (n.textContent !== t) n.textContent = t;
+    n.classList.toggle('hot', waitHot(ms));
+  }
+}
+
+/* Непрочитанное у разговора, где последнее слово за нами: редкость, но
+   бывает — клиент поставил реакцию или прислал файл без текста. */
 function mark(c){
-  var w = waitedFor(c);
-  if (w) return '<span class="waited" title="' + L('Клієнт чекає на відповідь') + '">' +
-    icon('clock') + waitWord(w) + '</span>';
   return c.unread_count > 0 ? '<span class="badge">' + c.unread_count + '</span>' : '';
 }
 
@@ -2559,7 +2637,28 @@ function renderList(){
     return;
   }
 
+  /* Очередь делится надвое: кто ждёт ответа и где ответ за клиентом.
+     Порядок внутри задаёт сервер — первым стоит тот, кто ждёт дольше
+     всех. В закрытых и в поиске групп нет: там ищут разговор, а не
+     решают, кому отвечать. */
+  var queue = !F.q && F.status === 'open';
+  var nWait = 0;
+  convs.forEach(function(c){ if (c.waiting_since) nWait++ });
+  var headWait = false, headRest = false;
+
   var html = convs.map(function(c){
+    var group = '';
+    if (queue && nWait){
+      if (c.waiting_since && !headWait){
+        headWait = true;
+        group = '<div class="qgrp">' + L('Чекають на відповідь') + '<span>' + nWait + '</span></div>';
+      }
+      if (!c.waiting_since && !headRest){
+        headRest = true;
+        group = '<div class="qgrp">' + L('Відповідь за клієнтом') +
+          '<span>' + (convs.length - nWait) + '</span></div>';
+      }
+    }
     var unread = c.unread_count > 0;
     var who = c.assignee_name || c.assignee_email;
     /* Третья строка — только когда в ней есть что сказать. Пустая
@@ -2575,7 +2674,8 @@ function renderList(){
       (who ? '<span class="chip who">' + esc(who) + '</span>' : '') +
       (c.tags || []).map(function(t){ return '<span class="chip">' + esc(t) + '</span>' }).join('');
     var marks = chips ? '<div class="r3">' + chips + '</div>' : '';
-    return '<div class="conv' + (current === c.id ? ' on' : '') + (unread ? ' unread' : '') +
+    return group + '<div class="conv' + (current === c.id ? ' on' : '') + (unread ? ' unread' : '') +
+      (c.waiting_since ? ' waiting' : '') +
       '" data-id="' + c.id + '">' +
       '<div class="avwrap">' +
         '<div class="av" data-av="' + c.contact_id + '" style="' +
@@ -2585,8 +2685,12 @@ function renderList(){
       '</div>' +
       '<div class="body">' +
         '<div class="r1"><span class="nm">' + esc(convName(c)) + '</span>' +
-        '<span class="tm">' + esc(fmtTime(c.last_message_at)) + '</span></div>' +
-        '<div class="r2"><span class="pv">' + esc(c.preview || '') + '</span>' + mark(c) + '</div>' +
+        (c.waiting_since
+          ? '<span class="wt" data-since="' + esc(c.waiting_since) + '" title="' +
+            L('Клієнт чекає на відповідь') + '"></span>'
+          : '<span class="tm">' + esc(fmtTime(c.last_message_at)) + '</span>') + '</div>' +
+        '<div class="r2"><span class="pv">' + esc(c.preview || '') + '</span>' +
+          (c.waiting_since ? '' : mark(c)) + '</div>' +
         marks +
       '</div></div>';
   }).join('');
@@ -2615,6 +2719,7 @@ function renderList(){
   box.innerHTML = html;
   box.scrollTop = keep;
   paintAvatars();
+  tickWaits();
 
   Array.prototype.forEach.call(box.children, function(node){
     var id = node.dataset.id;
@@ -2651,6 +2756,14 @@ function renderCounts(){
   Object.keys(n).forEach(function(k){
     if (el(k)) el(k).textContent = Number(n[k]) > 0 ? n[k] : '';
   });
+  PROMISE = Number(COUNTS.promise_minutes || 0);
+  var w = Number(COUNTS.waiting || 0);
+  var chip = el('waitChip');
+  if (chip){
+    chip.style.display = w > 0 ? '' : 'none';
+    chip.textContent = w + (w === 1 ? L(' чекає') : L(' чекають'));
+  }
+  tickWaits();
   var u = Number(COUNTS.unread || 0);
   el('railCnt').style.display = u > 0 ? 'block' : 'none';
   el('railCnt').textContent = u > 99 ? '99+' : u;
@@ -3202,9 +3315,20 @@ function loadThread(){
         '</div>' + html;
     }
 
+    /* Черта под последним сообщением клиента: сколько он уже ждёт и
+       сколько ему обещали. В списке это видно по таймеру, но человек,
+       открывший разговор, на список уже не смотрит. */
+    var cw = currentConv();
+    if (cw && cw.waiting_since){
+      html += '<div class="wl"><span>' + L('чекає') + '</span><b class="wt" data-since="' +
+        esc(cw.waiting_since) + '"></b>' +
+        (PROMISE > 0 ? '<i>' + L('обіцяли за ') + PROMISE + L(' хв') + '</i>' : '') + '</div>';
+    }
+
     if (html === lastThread){ renderComposer(); return }
     lastThread = html;
     el('msgs').innerHTML = html;
+    tickWaits();
 
     // Первая отрисовка диалога — это смена разговора, а не сорок новых
     // сообщений: движется лента целиком. Дальше движется только то,
@@ -13580,6 +13704,7 @@ function start(){
   paintIcons();
   paintBell();
   paintThemeBtn();
+  if (!waitTimer) waitTimer = setInterval(tickWaits, 1000);
 
   // Справочники грузим один раз при входе: без них список нельзя
   // отфильтровать по каналу, а кнопку «взять себе» — показать.
