@@ -1140,8 +1140,9 @@ const SITE_ORIGIN =
   'https://' + (SITE_HOSTS.find((h) => h.startsWith('www.')) ?? SITE_HOSTS[0] ?? 'www.rozmovio.com');
 
 /** Та же страница, что по /promo: собирается один раз вместе с виджетом. */
-const SITE_PAGE = landingPage(process.env['WEBCHAT_SITE_KEY'] ?? '', 'uk', SITE_ORIGIN);
-const SITE_PAGE_EN = landingPage(process.env['WEBCHAT_SITE_KEY'] ?? '', 'en', SITE_ORIGIN);
+const SITE_APP_URL = (process.env['APP_URL'] ?? '').replace(/[/]+$/, '');
+const SITE_PAGE = landingPage(process.env['WEBCHAT_SITE_KEY'] ?? '', 'uk', SITE_ORIGIN, SITE_APP_URL);
+const SITE_PAGE_EN = landingPage(process.env['WEBCHAT_SITE_KEY'] ?? '', 'en', SITE_ORIGIN, SITE_APP_URL);
 
 
 function isSiteHost(req: { headers: Record<string, unknown> }): boolean {

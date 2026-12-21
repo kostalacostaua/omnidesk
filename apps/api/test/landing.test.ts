@@ -183,7 +183,7 @@ describe('факты о продукте для поисковика', () => {
     const offer = app?.['offers'] as Record<string, string>;
     expect(offer.price).toBe('50');
     expect(offer.priceCurrency).toBe('USD');
-    expect(page).toContain('<div class="amt">50 $</div>');
+    expect(page).toContain('<b class="amt">50 $</b>');
   });
 
   it('угловая скобка внутри данных не закрывает скрипт', () => {
@@ -192,3 +192,49 @@ describe('факты о продукте для поисковика', () => {
     expect(raw.includes('<')).toBe(false);
   });
 });
+
+/*
+ * Страница собрана из прототипа, где всё было нарисовано: кнопки без
+ * адреса, каналы без оговорок. В продукте за каждым из этих мест стоит
+ * что-то настоящее, и проверяется именно стык.
+ */
+describe('промо по прототипу', () => {
+  const uk = landingPage('', 'uk');
+  const en = landingPage('', 'en');
+
+  it('заявка уходит на сервер, а не остаётся анимацией кнопки', () => {
+    expect(uk).toContain('id="leadForm"');
+    expect(uk).toContain('id="lMail"');
+    expect(/fetch\(\s*["']\/leads["']/.test(uk)).toBe(true);
+  });
+
+  // Кабинет живёт на своём домене; мусор в адресе не попадает в ссылку.
+  it('вход в кабинет ведёт в кабинет', () => {
+    expect(/<a[^>]+href="\/app"/.test(uk)).toBe(true);
+    const own = landingPage('', 'uk', 'https://www.rozmovio.com', 'https://app.rozmovio.com');
+    expect(own).toContain('href="https://app.rozmovio.com/app"');
+    expect(own).not.toContain('href="/app"');
+    const junk = landingPage('', 'uk', 'https://www.rozmovio.com', 'javascript:alert(1)//"><script>');
+    expect(junk).toContain('href="/app"');
+    expect(junk).not.toContain('alert(1)');
+  });
+
+  // Meta одобрила WhatsApp и не одобрила комментарии: страница не
+  // обещает того, чего клиент не сможет подключить.
+  it('каналы названы так, как они сейчас подключаются', () => {
+    expect(uk).toContain('WhatsApp Business');
+    expect(uk).not.toContain('Direct і коментарі');
+    expect(en).not.toContain('Direct and comments');
+  });
+
+  it('в английской версии не остаётся украинского текста на местах под перевод', () => {
+    const filled = en.match(/data-t="[^"]+">[^<]*[А-Яа-яІіЇїЄєҐґ]/g) ?? [];
+    expect(filled).toEqual([]);
+  });
+
+  it('обе темы заданы, и выбор темы читается до первой отрисовки', () => {
+    expect(uk).toContain('data-theme-boot');
+    expect(uk).toContain('[data-theme="dark"]');
+  });
+});
+
