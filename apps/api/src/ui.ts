@@ -49,7 +49,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
      в результатах рядом с витриной только путает: человек попадает на
      вход вместо рассказа о продукте. -->
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#0E1530">
+<meta name="theme-color" content="#F5F6F3">
 <!-- Значок и режим приложения на телефоне. На iOS раздел «Поделиться →
      На экран Домой» после этого открывает инбокс без адресной строки. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -62,7 +62,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <title>Rozmovio</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script data-theme-boot>${THEME_JS}${EMOJI_JS}${I18N_JS}</script>
@@ -816,9 +816,9 @@ export const INBOX_HTML = `<!DOCTYPE html>
      вокруг рамки; у выбранного оно белое — тот же признак, что и
      заливка у разделов, только по кругу. */
   .rav{margin-top:8px;width:34px;height:34px;flex:none;padding:0;border:0;
-    border-radius:50%;background:var(--accent);color:#fff;font-size:13px;
+    border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:13px;
     font-weight:600;letter-spacing:-.01em;display:grid;place-items:center;
-    cursor:pointer;box-shadow:0 0 0 2px var(--rail),0 0 0 3px rgba(255,255,255,.16)}
+    cursor:pointer;box-shadow:0 0 0 2px var(--rail),0 0 0 3px var(--line2)}
   .rav:hover{box-shadow:0 0 0 2px var(--rail),0 0 0 3px rgba(255,255,255,.34)}
   .rav.on{box-shadow:0 0 0 2px var(--rail),0 0 0 3px var(--railOn)}
 
@@ -840,8 +840,8 @@ export const INBOX_HTML = `<!DOCTYPE html>
   /* «Написати першим» — тёмная, а не синяя: синяя кнопка на экране
      одна, и она в шапке разговора. Здесь это вход в отдельное дело, а
      не главное действие списка. */
-  .iq.dark{background:var(--rail);border-color:var(--rail);color:#fff}
-  .iq.dark:hover{background:var(--t1);border-color:var(--t1);color:#fff}
+  .iq.dark{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .iq.dark:hover{background:var(--accent-h);border-color:var(--accent-h);color:var(--on-accent)}
 
   /* Окно «написати першим»: три поля и одна кнопка. Подпись слева,
      поле справа — та же пара, что и в карточке клиента, чтобы человек
@@ -1053,7 +1053,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
      поломка. Красный в списке из двадцати строк читается как двадцать
      аварий. */
   .badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);
-    color:#fff;font-size:11px;font-weight:700;display:inline-flex;align-items:center;
+    color:var(--on-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;
     justify-content:center;flex:none;font-variant-numeric:tabular-nums}
   /* Сколько ждут. Заменяет счётчик, когда ждут дольше четверти часа:
      к этому времени «сколько сообщений» человеку уже неинтересно —
@@ -1425,7 +1425,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .chico.whatsapp,.chico.whatsapp_cloud,
   .chico.whatsapp_user{background:#179A55}
   .chico.viber_business,.chico.viber_user{background:#7360F2}
-  .chico.webchat{background:var(--accent);font-size:9px}
+  .chico.webchat{background:#14B8A6;font-size:9px}
   .chico.custom{background:#4B5563;font-size:10px}
   .chico.messenger_comments{background:#0866FF}
   .chico.instagram_comments{background:#D6246E}
@@ -1934,6 +1934,111 @@ export const INBOX_HTML = `<!DOCTYPE html>
     #sup .sf{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
     #sup .sf textarea{font-size:16px}
   }
+  /* ═══ Плитки на полотне ═══════════════════════════════════════════
+     Третий проход оформления. Стоит последним по той же причине, что
+     и предыдущие: при равной силе побеждает нижнее правило.
+
+     Что меняется. Колонки больше не делят один лист линиями: список,
+     переписка и карточка клиента — три отдельные белые панели на
+     тёплом холсте, с зазором и крупным скруглением. Строка списка —
+     мягкая плашка, а не строка таблицы. Входящее сообщение серое на
+     белом, своё — чёрное, в тёмной теме оттенок акцента. Всё, на что
+     нажимают, круглое: кнопка — пилюля, значок — круг.
+
+     Раскладка панелей задана только для широкого экрана: на телефоне
+     кабинет занимает экран целиком, и скруглять там нечего. */
+
+  /* Заголовки разделов набраны заголовочным шрифтом. Поджатие меньше,
+     чем было у Onest: у Unbounded буквы широкие и стоят плотно сами. */
+  .lhead b,.pg-head h2,#bots h2,#gate h1,#nSheet .nhead b{font-family:var(--font-display);
+    font-weight:600;letter-spacing:-.03em}
+  .lhead b{font-size:19px}
+  .pg-head h2{font-size:clamp(22px,2.5vw,29px)}
+
+  /* Кнопки и поля. Кнопка — пилюля без тени, на нажатие чуть
+     сжимается и возвращается пружиной. Поле в фокусе обводится
+     чернилами, а не цветом: цвет в этом кабинете занят смыслом. */
+  button{border-radius:var(--rf);box-shadow:none;
+    transition:background-color .16s ease,border-color .16s ease,color .16s ease,
+      transform .45s var(--spring),opacity .16s ease}
+  button:hover{box-shadow:none}
+  button:active{transform:scale(.96)}
+  .mini{border-radius:var(--rf)}
+  textarea,input,select{border-radius:14px}
+  textarea:focus,input:focus,select:focus{border-color:var(--t1);box-shadow:0 0 0 1px var(--t1)}
+  @media(prefers-reduced-motion:reduce){button{transition:none}}
+
+  /* Вход. Знак чёрный, как и в панели разделов. Шаг входа — не
+     карточка в карточке: рамку ему давало общее правило .step,
+     написанное для шагов сценария. */
+  #gate .mark svg path{fill:var(--t1)}
+  #gate .step{background:none;border:0;border-radius:0;overflow:visible}
+  #gate input{border-radius:16px}
+  #gate button{border-radius:var(--rf)}
+
+  /* Панель разделов. Знак — чёрный скруглённый квадрат: раньше он был
+     белым под тёмную колонку и на светлой пропадал. */
+  #rail{border-right:0}
+  #rail .logo{width:42px;height:42px;border-radius:14px;background:var(--accent);margin-bottom:14px}
+  #rail .logo svg{width:22px;height:22px}
+  #rail .logo svg path{fill:var(--on-accent)}
+  .rbtn{width:62px;border-radius:16px;
+    transition:background-color .25s ease,color .25s ease,transform .5s var(--spring)}
+  .rbtn svg{transition:transform .6s var(--spring)}
+  .rbtn:hover{background:transparent;color:var(--t1)}
+  .rbtn.on{box-shadow:var(--lift)}
+  .rbtn.on svg{transform:scale(1.08)}
+  .rbtn .cnt{color:#2A0E02}
+
+  /* Шапка списка: поиск и переключатель — пилюли, значки — круги. */
+  .lsearch{border-radius:var(--rf);padding:0 14px}
+  .lsearch:focus-within{border-color:transparent;box-shadow:0 0 0 2px var(--t1)}
+  .seg{border-radius:var(--rf);padding:4px}
+  .seg button{border-radius:var(--rf)}
+  .seg button.on{box-shadow:var(--shadow)}
+  .seg button.on .n{color:var(--t3)}
+  .iq{border-radius:50%;border-color:transparent;background:var(--panel2)}
+  .fbtn{border-radius:var(--rf)}
+
+  /* Строка списка. Разделительной линии нет: строки отделяет воздух,
+     а выбранную — заливка. Полоса слева у выбранной была третьим
+     признаком одного и того же. */
+  .conv{border-bottom:0;border-radius:18px;margin:0 8px;padding:11px 12px}
+  .conv.on{background:var(--selected);box-shadow:none}
+
+  /* Шапка переписки. */
+  .thead .acts button.mini,.thead .acts .asel{border-radius:var(--rf)}
+  .thead .acts .iq{border-radius:50%}
+
+  /* Сообщения. Лента белая, входящее на ней серое: серое на сером
+     холсте читалось бы как пятно, а не как реплика. */
+  #thread{background:var(--panel)}
+  .m{border-radius:20px}
+  .m.in{background:var(--panel2);border:0}
+  .m.out,.m.bot{background:var(--mine);color:var(--on-mine)}
+  .m.out .meta,.m.bot .meta{color:color-mix(in srgb,var(--on-mine) 64%,transparent)}
+
+  /* Поле ответа — серая плашка внутри белой панели. Тень и линия над
+     ним больше не нужны: над белым оно и так отдельный предмет. */
+  .composer{background:transparent;border-top:0}
+  .cbox{background:var(--panel2);border-color:transparent;border-radius:24px;box-shadow:none}
+  .cchip{background:var(--solid);border-radius:var(--rf)}
+  .cchip:hover{background:var(--solid)}
+  .csend{border-radius:var(--rf)}
+
+  /* Переключатель: включено — это лаймовый градиент, тот же, что у
+     «готово». Чёрный переключатель читался как выключенный. */
+  .sw:checked{background:var(--grad)}
+
+  @media(min-width:821px){
+    #app{gap:10px;padding:10px 10px 10px 0;background:var(--bg)}
+    #list,#thread,#card{border:0;border-radius:var(--r5);background:var(--panel);
+      box-shadow:var(--lift)}
+    #list,#thread{overflow:hidden}
+    .thead{background:transparent}
+    .composer{padding:0 12px 12px}
+  }
+  @media(prefers-reduced-motion:reduce){.rbtn,.rbtn svg{transition:none}}
 </style>
 </head>
 <body>

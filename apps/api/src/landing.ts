@@ -233,7 +233,7 @@ export const LANDING_HTML = `<!DOCTYPE html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <script data-theme-boot>${THEME_JS}</script>
 <style>
   ${BRAND_CSS}
@@ -262,6 +262,9 @@ export const LANDING_HTML = `<!DOCTYPE html>
   header .in{display:flex;align-items:center;gap:var(--s4);height:62px}
   .brand{display:flex;align-items:center;gap:9px;font-family:var(--font-display);
     font-weight:800;font-size:17px;letter-spacing:-.025em;color:var(--t1);text-decoration:none}
+  /* Знак чернильный, как в кабинете: сине-фиолетовый остался от
+     прежней палитры и рядом с лаймовым выглядел чужим. */
+  .brand .mk path{fill:var(--t1)}
   .brand:hover{text-decoration:none}
   .mk{width:26px;height:26px;display:block}
   nav.links{display:flex;gap:var(--s5);margin-left:var(--s5)}

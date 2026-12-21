@@ -62,7 +62,7 @@ export const WIDGET_HTML = `<!DOCTYPE html>
 <title>Rozmovio</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <script data-theme-boot>${THEME_JS}${EMOJI_JS}</script>
 __SDK__
 <style>
@@ -80,7 +80,7 @@ __SDK__
     white-space:pre-wrap;word-wrap:break-word;width:fit-content}
   .m.in{align-self:flex-start;background:var(--panel);border:1px solid var(--line);
     border-bottom-left-radius:3px}
-  .m.out{align-self:flex-end;background:var(--accent);color:var(--on-accent);
+  .m.out{align-self:flex-end;background:var(--mine);color:var(--on-mine);
     border-bottom-right-radius:3px}
   .m .meta{font-size:10px;opacity:.7;margin-top:3px}
   .mwrap{display:flex;flex-direction:column;max-width:100%}

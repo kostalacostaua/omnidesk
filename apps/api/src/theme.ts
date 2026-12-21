@@ -33,29 +33,32 @@
 
 /** Набор значений тёмной темы. Подставляется в два селектора. */
 const DARK = `color-scheme:dark;
-    --bg:#111522;--bg2:#111522;--solid:#171C2C;--panel:#171C2C;
-    --sheet:#1A2032;--panel2:#1E2436;--panel3:#1B2133;
-    --line:#252B3D;--line2:#303750;--hover:#1E2436;
-    --t1:#EEF1F8;--t2:#A9B1C8;--t3:#8A92AA;
-    --accent:#6F8FFF;--accent-h:#87A2FF;--on-accent:#0A1024;--link:#8FA8FF;
-    --accent-soft:rgba(111,143,255,.16);--selected:rgba(111,143,255,.12);
-    --ai:#B9A2FF;--ai-soft:rgba(147,112,246,.18);--attention:#FF7A45;
-    --brand1:#6F8FFF;--brand2:#B9A2FF;--ink:#EEF1F8;--navy:#0B0F1C;
-    --grad:linear-gradient(120deg,var(--brand1),var(--brand2));
-    --ring:rgba(111,143,255,.4);
-    --shadow:0 1px 2px rgba(0,0,0,.4);
-    --lift:0 1px 2px rgba(0,0,0,.4),0 10px 28px -14px rgba(0,0,0,.7);
-    --lift2:0 24px 60px -24px rgba(0,0,0,.85);
-    --viz1:#6F8FFF;--viz2:#F0A24A;--viz3:#3ECF8E;
-    --heat0:rgba(255,255,255,.05);--heat1:#1C2440;--heat2:#26325A;
-    --heat3:#324278;--heat4:#45589C;--heat5:#6F8FFF;
+    --bg:#0B0C0A;--bg2:#0B0C0A;--solid:#191B17;--panel:#151613;
+    --sheet:#191B17;--panel2:#20221D;--panel3:#1A1C18;
+    --line:#262822;--line2:#34372F;--hover:#20221D;
+    --t1:#F3F4EF;--t2:#A8ABA3;--t3:#80837B;
+    --accent:#F3F4EF;--accent-h:#FFFFFF;--on-accent:#0E0F0C;--link:#6FE09A;
+    --accent-soft:rgba(24,201,100,.16);--selected:#20221D;
+    --ai:#A891FF;--ai-soft:rgba(124,92,255,.2);--attention:#FF7A45;
+    --brand1:#18C964;--brand2:#B8F03C;--ink:#F3F4EF;--navy:#0B0C0A;
+    --grad:linear-gradient(95deg,var(--brand1),var(--brand2));--on-grad:#06240F;
+    --hero:color-mix(in srgb,var(--brand1) 13%,#171915);--on-hero:#F3F4EF;--on-hero2:#A8ABA3;
+    --hero-edge:inset 0 0 0 1px color-mix(in srgb,var(--brand1) 30%,transparent);
+    --mine:color-mix(in srgb,var(--brand1) 26%,#1B1D19);--on-mine:#F3F4EF;
+    --ring:rgba(111,224,154,.45);
+    --shadow:0 0 0 1px rgba(255,255,255,.05);
+    --lift:0 0 0 1px rgba(255,255,255,.06);
+    --lift2:0 30px 80px -20px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.08);
+    --viz1:#3ECF8E;--viz2:#FF8A5C;--viz3:#A891FF;
+    --heat0:rgba(255,255,255,.05);--heat1:#12261A;--heat2:#17402A;
+    --heat3:#1C5C3A;--heat4:#1F8A50;--heat5:#18C964;
     --good:#4FD08A;--good-dot:#3ECF8E;--good-bg:rgba(62,207,142,.14);
     --warn:#F0B45A;--warn-dot:#F0A24A;--warn-bg:rgba(240,162,74,.14);
     --crit:#FF8A82;--crit-bg:rgba(255,138,130,.14);
     --note-bg:rgba(240,200,90,.1);--note-line:rgba(240,200,90,.28);
-    --rail:#0B0F1C;--railT:#8A92AA;--railOn:#FFFFFF;--railOnBg:rgba(255,255,255,.1);
-    --glass:#171C2C;--glass-line:#252B3D;
-    --glow:rgba(111,143,255,.4);
+    --rail:#0B0C0A;--railT:#A2A59D;--railOn:#F3F4EF;--railOnBg:#20221D;
+    --glass:#151613;--glass-line:#262822;
+    --glow:rgba(0,0,0,.5);
     --edge:transparent;--edge2:transparent;
     --sheen:none;--sheen-soft:none;--mesh:none;--blur:none;`;
 
@@ -72,37 +75,52 @@ export const TOKENS_CSS = `
        должны стоять в колонку, а не плыть. */
     --font:"Onest",-apple-system,BlinkMacSystemFont,ui-sans-serif,
       "Segoe UI",Roboto,sans-serif;
-    --font-display:"Onest",-apple-system,BlinkMacSystemFont,ui-sans-serif,
+    /* Заголовочный шрифт отдельный. Unbounded широкий и характерный:
+       им набраны названия разделов и крупные числа — то, что читают
+       первым. Текст им не набирают: в строке он занимает на треть
+       больше места и устаёт глаз. */
+    --font-display:"Unbounded","Onest",-apple-system,BlinkMacSystemFont,ui-sans-serif,
       "Segoe UI",sans-serif;
     --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-    /* Рабочая область — не белая: на белом фоне белая карточка
-       перестаёт быть карточкой, и лист сливается в одно пятно. */
-    --bg:#F6F7FB;--bg2:#F6F7FB;--solid:#FFFFFF;--panel:#FFFFFF;
-    --sheet:#FFFFFF;--panel2:#F4F5F9;--panel3:#F7F8FB;
-    --line:#E8EBF2;--line2:#E1E5F0;--hover:#F4F5F9;
-    --t1:#0E1530;--t2:#525A70;--t3:#6B7185;
-    --accent:#2451E6;--accent-h:#1A3FBF;--on-accent:#FFFFFF;--link:#2451E6;
-    --accent-soft:#EEF2FF;--selected:#F0F4FF;
-    /* Фиолетовый — только ШИ. Оранжевый — только «ждёт ответа» и
-       счётчик в навигации. Больше нигде: иначе они перестают что-либо
-       означать. */
-    --ai:#5B2BC4;--ai-soft:#F1ECFE;--attention:#FF7A45;
-    --brand1:#2451E6;--brand2:#5B2BC4;--ink:#0E1530;--navy:#0E1530;
-    --grad:linear-gradient(120deg,var(--brand1),var(--brand2));
-    --ring:rgba(36,81,230,.34);
-    --shadow:0 1px 2px rgba(14,21,48,.08);
-    --lift:0 1px 2px rgba(14,21,48,.04),0 8px 24px -12px rgba(14,21,48,.12);
-    --lift2:0 20px 40px -12px rgba(14,21,48,.25);
-    --viz1:#2451E6;--viz2:#F08A24;--viz3:#1FA463;
-    --heat0:#F4F5F9;--heat1:#E7ECFD;--heat2:#C6D2FA;
-    --heat3:#9CB1F5;--heat4:#6F8FEF;--heat5:#2451E6;
-    --good:#13794A;--good-dot:#1FA463;--good-bg:#E7F6EE;
-    --warn:#A64B00;--warn-dot:#F08A24;--warn-bg:#FFF1E6;
-    --crit:#B3261E;--crit-bg:#FDECEA;
-    --note-bg:#FFFBEB;--note-line:#FBEBC0;
-    --rail:#0E1530;--railT:#A3ABC8;--railOn:#FFFFFF;--railOnBg:rgba(255,255,255,.12);
-    --glass:#FFFFFF;--glass-line:#E8EBF2;
-    --glow:rgba(36,81,230,.3);
+    /* Три поверхности. Холст чуть теплее белого, на нём белые панели,
+       внутри панелей серые заливки. Серый с каплей зелёного, а не
+       чистый: рядом с лаймовым акцентом нейтральный серый выглядит
+       грязным. */
+    --bg:#F5F6F3;--bg2:#F5F6F3;--solid:#FFFFFF;--panel:#FFFFFF;
+    --sheet:#FFFFFF;--panel2:#EDEEEA;--panel3:#F5F6F3;
+    --line:#E6E7E2;--line2:#D8DAD3;--hover:#EDEEEA;
+    --t1:#0E0F0C;--t2:#565951;--t3:#73766E;
+    /* Главное действие чёрное. Цвет на кнопке ничего не сообщал, а
+       занимал единственный цвет, который должен что-то значить. */
+    --accent:#121310;--accent-h:#2B2D28;--on-accent:#FFFFFF;--link:#0B7A3B;
+    --accent-soft:#E6F7EB;--selected:#EDEEEA;
+    /* Цвета со смыслом. Лаймовый градиент — «готово» и «включено».
+       Оранжевый — клиент ждёт. Фиолетовый — только ШИ. Больше нигде:
+       иначе они перестают что-либо означать. */
+    --ai:#6B48F2;--ai-soft:#EFEBFF;--attention:#FF7A45;
+    --brand1:#18C964;--brand2:#B8F03C;--ink:#0E0F0C;--navy:#121310;
+    --grad:linear-gradient(95deg,var(--brand1),var(--brand2));--on-grad:#06240F;
+    /* Большая контрастная плитка и свои сообщения. В светлой теме они
+       чёрные. В тёмной белая плита на пол-экрана слепила бы, поэтому
+       там это глубокий оттенок акцента с тонким контуром. */
+    --hero:#121310;--on-hero:#FFFFFF;--on-hero2:#9C9F98;--hero-edge:0 0 0 0 transparent;
+    --mine:#121310;--on-mine:#FFFFFF;
+    --ring:rgba(24,201,100,.42);
+    --shadow:0 1px 2px rgba(14,15,12,.06);
+    --lift:0 1px 2px rgba(14,15,12,.05),0 12px 28px -14px rgba(14,15,12,.16);
+    --lift2:0 30px 80px -20px rgba(14,15,12,.35);
+    --viz1:#18A957;--viz2:#FF7A45;--viz3:#7C5CFF;
+    --heat0:#EDEEEA;--heat1:#DDF3E3;--heat2:#B9E9C7;
+    --heat3:#86DBA2;--heat4:#4BCB7C;--heat5:#18C964;
+    --good:#13794A;--good-dot:#1DBF5F;--good-bg:#E4F7EA;
+    --warn:#A64B00;--warn-dot:#F08A24;--warn-bg:#FFF1E0;
+    --crit:#C0271F;--crit-bg:#FDECEC;
+    --note-bg:#FFF8DD;--note-line:#F3E4A8;
+    /* Панель разделов светлая, как холст: тёмная колонка слева была
+       самым тяжёлым пятном на экране и спорила с перепиской. */
+    --rail:#F5F6F3;--railT:#6A6D66;--railOn:#0E0F0C;--railOnBg:#FFFFFF;
+    --glass:#FFFFFF;--glass-line:#E6E7E2;
+    --glow:rgba(14,15,12,.28);
     --edge:transparent;--edge2:transparent;
     --sheen:none;--sheen-soft:none;--mesh:none;--blur:none;
     --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--s8:64px;
@@ -112,9 +130,14 @@ export const TOKENS_CSS = `
        этого углы «плавают»: внутренний квадратнее внешнего. */
     /* Радиусы стали меньше и перестали расти к краям: крупное
        скругление — это про мягкость, а не про работу. */
-    --r1:9px;--r2:12px;--r3:12px;--r4:16px;--r5:16px;--rf:999px;
+    --r1:12px;--r2:14px;--r3:16px;--r4:20px;--r5:26px;--rf:999px;
     --fast:.06s;--quick:.13s;--calm:.24s;--slow:.42s;
-    --ease:cubic-bezier(.32,.72,0,1);}
+    --ease:cubic-bezier(.32,.72,0,1);
+    /* Пружина: то, что меняет состояние, чуть проскакивает и
+       возвращается. Запасная кривая — для браузеров без linear(). */
+    --spring:cubic-bezier(.34,1.5,.5,1);}
+  @supports (transition-timing-function:linear(0,1)){:root{
+    --spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1)}}
   @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){${DARK}}}
   :root[data-theme="dark"]{${DARK}}
 `;
@@ -195,16 +218,16 @@ export const BASE_CSS = `
     border-radius:var(--rf);padding:9px 16px;font:inherit;font-size:13px;font-weight:600;
     letter-spacing:-.008em;
     cursor:pointer;white-space:nowrap;position:relative;
-    /* Блик по верхней кромке плюс свечение под кнопкой: цветная
-       поверхность над стеклом должна светиться, а не лежать пятном. */
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 22px -8px var(--glow);
+    /* Ни блика, ни свечения: чёрная кнопка на светлом и так самое
+       тёмное пятно на экране, подсвечивать её нечем и незачем. */
+    box-shadow:none;
     transition:background-color var(--quick) ease,border-color var(--quick) ease,
-      color var(--quick) ease,box-shadow var(--quick) ease,transform var(--fast) ease,
+      color var(--quick) ease,box-shadow var(--quick) ease,transform .45s var(--spring),
       opacity var(--quick) ease}
   button:hover{background:var(--accent-h);border-color:var(--accent-h)}
   /* Смещение на пиксель вниз — самый дешёвый способ передать нажатие:
      кнопка буквально уходит под палец. */
-  button:active{transform:translateY(1px);box-shadow:none}
+  button:active{transform:scale(.96);box-shadow:none}
   button:focus-visible{outline:2px solid var(--link);outline-offset:2px}
   button:disabled{opacity:.5;cursor:default;transform:none;box-shadow:none}
   button:disabled:hover{background:var(--accent);border-color:var(--accent)}
@@ -227,7 +250,7 @@ export const BASE_CSS = `
      и от этого страница выглядит шаблоном, а не продуктом. Фиолетовый
      в этом кабинете занят: он означает ШИ. */
   button.grad{background:var(--accent);border-color:transparent;color:var(--on-accent);
-    box-shadow:0 8px 24px -12px var(--glow)}
+    box-shadow:none}
   button.grad:hover{background:var(--accent-h);filter:none}
   button.big{padding:14px 26px;font-size:14.5px}
   .mini{padding:7px 13px;font-size:12px}
@@ -261,10 +284,12 @@ export const KIT_CSS = `
 
   /* Заголовки. Размеры не «на глаз», а шкала: каждая следующая
      ступень примерно в 1.25 раза больше предыдущей. */
-  .h1{font-family:var(--font-display);font-size:clamp(34px,5.6vw,72px);line-height:1.06;
-    letter-spacing:-.035em;font-weight:700;margin:0}
-  .h2{font-family:var(--font-display);font-size:clamp(24px,2.8vw,36px);line-height:1.15;
-    letter-spacing:-.028em;font-weight:700;margin:0}
+  /* Размеры меньше, чем были у Onest: Unbounded на треть шире, и
+     тот же кегль давал заголовок в шесть строк вместо трёх. */
+  .h1{font-family:var(--font-display);font-size:clamp(30px,4.3vw,56px);line-height:1.06;
+    letter-spacing:-.04em;font-weight:600;margin:0;text-wrap:balance}
+  .h2{font-family:var(--font-display);font-size:clamp(22px,2.6vw,34px);line-height:1.12;
+    letter-spacing:-.035em;font-weight:600;margin:0;text-wrap:balance}
   .h3{font-size:17px;line-height:1.3;letter-spacing:-.021em;font-weight:600;margin:0}
   .h4{font-size:14px;line-height:1.35;letter-spacing:-.014em;font-weight:600;margin:0}
   .lead{font-size:clamp(14px,1.5vw,17px);line-height:1.6;color:var(--t2);margin:0}
