@@ -18,13 +18,21 @@ const inbox = readFileSync(new URL('../src/inbox.ts', import.meta.url), 'utf8');
 describe('сервер', () => {
   it('отдаёт момент, с которого клиент ждёт', () => {
     expect(inbox).toContain('AS waiting_since');
+    expect(inbox).toContain('AS unanswered_since');
     // Закрытый разговор никого не ждёт, что бы в нём ни было последним.
     expect(inbox).toMatch(/CASE WHEN c\.status = 'resolved' THEN NULL/);
   });
 
   it('в открытых ставит первым того, кто ждёт дольше всех', () => {
     expect(inbox).toContain("const queue = q.status === 'open' && !(q.q && q.q.trim()) && q.order !== 'recent'");
-    expect(inbox).toContain("queue ? 'waiting_since ASC NULLS LAST, ' : ''");
+    expect(inbox).toContain("queue ? QUEUE_ORDER + ', ' : ''");
+    expect(inbox).toContain('THEN x.unanswered_since END) ASC NULLS LAST');
+  });
+
+  it('хвост старше трёх дней — не очередь: стоит внизу и в счётчик не идёт', () => {
+    expect(inbox).toContain("const FRESH = `interval '72 hours'`");
+    expect(inbox).toContain('WHEN x.unanswered_since > now() - ${FRESH} THEN 0 ELSE 2 END');
+    expect(inbox).toContain('${UNANSWERED} > now() - ${FRESH})');
   });
 
   it('считает ожидающих и отдаёт обещанное время ответа', () => {
@@ -47,7 +55,8 @@ describe('список', () => {
 
   it('группы есть только в очереди, не в закрытых и не в поиске', () => {
     expect(script).toContain("var queue = QUEUE && !F.q && F.status === 'open'");
-    expect(script).toContain('if (queue && nWait){');
+    expect(script).toContain('if (queue && (nWait || nStale)){');
+    expect(script).toContain("L('Давно без відповіді')");
   });
 
   it('таймер горит, когда ждут дольше обещанного', () => {

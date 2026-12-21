@@ -59,6 +59,20 @@ export interface InboxDeps {
   }) => void;
 }
 
+/** Сколько «без ответа» ещё считается ожиданием, а не хвостом. */
+const FRESH = `interval '72 hours'`;
+
+/** С какого момента клиент без ответа: первое входящее после нашего последнего. */
+const UNANSWERED =
+  `(SELECT min(m.sent_at) FROM messages m
+     WHERE m.conversation_id = c.id AND m.kind = 'message'
+       AND m.direction = 'in'
+       AND m.sent_at > coalesce(
+         (SELECT max(o.sent_at) FROM messages o
+           WHERE o.conversation_id = c.id AND o.kind = 'message'
+             AND o.direction = 'out'),
+         '-infinity'::timestamptz))`;
+
 export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
   const { pool, requireAuth, markReadUpstream, crmOwner, hook } = deps;
   const auth401 = { error: 'unauthorized' } as const;
@@ -182,10 +196,29 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
      * разговор, а не решают, кому отвечать.
      */
     const queue = q.status === 'open' && !(q.q && q.q.trim()) && q.order !== 'recent';
+    /*
+     * Три полки очереди. Сверху те, кто ждёт недавно, — дольше всех
+     * первым. Под ними разговоры, где ответ за клиентом. В самом низу
+     * хвост: без ответа больше трёх дней. Раньше хвост стоял первым —
+     * «ждёт 88 дней» честно был самым долгим ожиданием — и вчерашний
+     * клиент оказывался под тридцатью строками трёхмесячной давности.
+     */
+    const QUEUE_ORDER =
+      `(CASE WHEN x.unanswered_since IS NULL THEN 1
+             WHEN x.unanswered_since > now() - ${FRESH} THEN 0 ELSE 2 END),
+       (CASE WHEN x.unanswered_since > now() - ${FRESH} THEN x.unanswered_since END) ASC NULLS LAST`;
 
     const rows = await withTenant(pool, auth.tenantId, async (db) => {
       const { rows } = await db.query(
-        `SELECT c.id, c.status, c.status_id, c.last_message_at, c.unread_count, c.tags,
+        `SELECT x.*,
+                -- Ждёт — это недавно. Разговор, где клиент написал и ему
+                -- не ответили три дня назад и раньше, уже не очередь, а
+                -- хвост: либо на «дякую» отвечать было нечего, либо его
+                -- упустили, и минутный таймер там ничего не решает.
+                CASE WHEN x.unanswered_since > now() - ${FRESH}
+                     THEN x.unanswered_since END AS waiting_since
+           FROM (
+         SELECT c.id, c.status, c.status_id, c.last_message_at, c.unread_count, c.tags,
                 cs.name AS status_name, cs.color AS status_color, cs.kind AS status_kind,
                 c.window_expires_at, c.window_type, c.assignee_id, c.bot_enabled,
                 c.human_replied_at,
@@ -205,28 +238,20 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
                 (SELECT m.direction FROM messages m
                   WHERE m.conversation_id = c.id AND m.kind = 'message'
                   ORDER BY m.sent_at DESC LIMIT 1) AS last_direction,
-                -- С какого момента клиент ждёт: первое его сообщение
-                -- после нашего последнего ответа. Пусто — последнее
+                -- С какого момента клиент без ответа: первое его
+                -- сообщение после нашего последнего. Пусто — последнее
                 -- слово за нами или разговор закрыт. Считается по тому,
                 -- кто сказал последним, а не по «непрочитано»: открыть
-                -- диалог и не ответить — это всё ещё «клиент ждёт».
-                CASE WHEN c.status = 'resolved' THEN NULL ELSE
-                  (SELECT min(m.sent_at) FROM messages m
-                    WHERE m.conversation_id = c.id AND m.kind = 'message'
-                      AND m.direction = 'in'
-                      AND m.sent_at > coalesce(
-                        (SELECT max(o.sent_at) FROM messages o
-                          WHERE o.conversation_id = c.id AND o.kind = 'message'
-                            AND o.direction = 'out'),
-                        '-infinity'::timestamptz))
-                END AS waiting_since
+                -- диалог и не ответить — это всё ещё «без ответа».
+                CASE WHEN c.status = 'resolved' THEN NULL ELSE ${UNANSWERED} END AS unanswered_since
            FROM conversations c
            JOIN contacts ct ON ct.id = c.contact_id
            JOIN channels ch ON ch.id = c.channel_id
            LEFT JOIN users u ON u.id = c.assignee_id
            LEFT JOIN conversation_statuses cs ON cs.id = c.status_id
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-          ORDER BY ${queue ? 'waiting_since ASC NULLS LAST, ' : ''}c.last_message_at DESC NULLS LAST
+         ) x
+          ORDER BY ${queue ? QUEUE_ORDER + ', ' : ''}x.last_message_at DESC NULLS LAST
           LIMIT ${limit}`,
         params,
       );
@@ -251,11 +276,11 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
            count(*) FILTER (WHERE c.status <> 'resolved' AND c.assignee_id IS NULL) AS unassigned,
            count(*) FILTER (WHERE c.status = 'resolved')                         AS closed,
            coalesce(sum(c.unread_count) FILTER (WHERE c.status <> 'resolved'), 0) AS unread,
-           -- Ждут ответа: в открытом разговоре последнее слово за клиентом.
+           -- Ждут ответа: последнее слово за клиентом, и сказано оно
+           -- недавно. Хвост трёхмесячной давности в это число не идёт:
+           -- «28 чекають» при трёх живых вопросах — это не сведение.
            count(*) FILTER (WHERE c.status <> 'resolved' AND
-             (SELECT m.direction FROM messages m
-               WHERE m.conversation_id = c.id AND m.kind = 'message'
-               ORDER BY m.sent_at DESC LIMIT 1) = 'in')                          AS waiting
+             ${UNANSWERED} > now() - ${FRESH})                                    AS waiting
          FROM conversations c
          WHERE ${channelScope('c.channel_id', '$1')}`,
         [auth.userId],

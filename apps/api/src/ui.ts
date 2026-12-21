@@ -2580,6 +2580,20 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .kpi>span.dl.up{color:color-mix(in srgb,var(--good-dot) 70%,var(--t1))}
   .kpi>span.dl.dn{color:var(--crit)}
   .kpi>span.dl.fl{color:var(--t2)}
+
+  /* Хвост очереди: разговоры без ответа старше трёх дней. Приглушены,
+     как и отвеченные; черта в переписке серая. */
+  .conv.stale{opacity:.62}
+  .conv.stale:hover,.conv.stale.on{opacity:1}
+  .wl.old{color:var(--t3)}
+  .wl.old::before,.wl.old::after{background:var(--line)}
+
+  /* Цитата в сообщении. Высота была задана числом, и вторая строка
+     резалась посередине; теперь это имя и до двух строк текста. */
+  .quote{max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;
+    overflow:hidden;font-size:12.5px;line-height:1.4;opacity:.75;padding:1px 0 1px 9px;
+    margin:0 0 6px}
+  .quote b{font-size:12px;opacity:1}
   /* ═══ По прототипу: конец ═══ */
 </style>
 </head>
@@ -3164,26 +3178,34 @@ function renderList(){
     return;
   }
 
-  /* Очередь делится надвое: кто ждёт ответа и где ответ за клиентом.
-     Порядок внутри задаёт сервер — первым стоит тот, кто ждёт дольше
-     всех. В закрытых и в поиске групп нет: там ищут разговор, а не
+  /* Очередь делится на три полки: кто ждёт ответа, где ответ за
+     клиентом и хвост — без ответа больше трёх дней. Порядок задаёт
+     сервер: среди ждущих первым стоит тот, кто ждёт дольше всех, хвост
+     внизу. В закрытых и в поиске групп нет: там ищут разговор, а не
      решают, кому отвечать. */
   var queue = QUEUE && !F.q && F.status === 'open';
-  var nWait = 0;
-  convs.forEach(function(c){ if (c.waiting_since) nWait++ });
-  var headWait = false, headRest = false;
+  var isStale = function(c){ return !c.waiting_since && !!c.unanswered_since };
+  var nWait = 0, nStale = 0;
+  convs.forEach(function(c){ if (c.waiting_since) nWait++; else if (isStale(c)) nStale++ });
+  var headWait = false, headRest = false, headStale = false;
 
   var html = convs.map(function(c){
     var group = '';
-    if (queue && nWait){
+    var stale = isStale(c);
+    if (queue && (nWait || nStale)){
       if (c.waiting_since && !headWait){
         headWait = true;
         group = '<div class="qgrp">' + L('Чекають на відповідь') + '<span>' + nWait + '</span></div>';
       }
-      if (!c.waiting_since && !headRest){
+      if (!c.waiting_since && !stale && !headRest){
         headRest = true;
         group = '<div class="qgrp">' + L('Відповідь за клієнтом') +
-          '<span>' + (convs.length - nWait) + '</span></div>';
+          '<span>' + (convs.length - nWait - nStale) + '</span></div>';
+      }
+      if (stale && !headStale){
+        headStale = true;
+        group = '<div class="qgrp" title="' + L('Клієнт написав останнім понад три дні тому') + '">' +
+          L('Давно без відповіді') + '<span>' + nStale + '</span></div>';
       }
     }
     var unread = c.unread_count > 0;
@@ -3206,7 +3228,7 @@ function renderList(){
       (c.tags || []).map(function(t){ return '<span class="chip">' + esc(t) + '</span>' }).join('');
     var marks = chips ? '<div class="r3">' + chips + '</div>' : '';
     return group + '<div class="conv' + (current === c.id ? ' on' : '') + (unread ? ' unread' : '') +
-      (c.waiting_since ? ' waiting' : '') + (answered ? ' answered' : '') +
+      (c.waiting_since ? ' waiting' : '') + (answered ? ' answered' : '') + (stale ? ' stale' : '') +
       '" data-id="' + c.id + '">' +
       chAvatar(c.channel_type, c.contact_id, c.display_name || c.phone_e164) +
       '<div class="body">' +
@@ -3855,6 +3877,11 @@ function loadThread(){
       html += '<div class="wl"><span>' + L('чекає') + '</span><b class="wt" data-since="' +
         esc(cw.waiting_since) + '"></b>' +
         (PROMISE > 0 ? '<i>' + L('обіцяли за ') + PROMISE + L(' хв') + '</i>' : '') + '</div>';
+    } else if (cw && cw.unanswered_since && cw.status !== 'resolved'){
+      /* Хвост: обещанием его уже не мерить, поэтому черта серая и без
+         таймера — только с какого дня разговор без ответа. */
+      html += '<div class="wl old"><span>' + L('без відповіді з ') +
+        esc(fmtDate(cw.unanswered_since)) + '</span></div>';
     }
 
     if (html === lastThread){ renderComposer(); return }
@@ -8058,7 +8085,8 @@ function tabChannels(){
 
       '<div class="tile"><div class="t1"><div class="chico whatsapp">' + chIcon('whatsapp') + '</div>' +
       L('<div><div class="ttl">WhatsApp Business</div><div class="sub">Номер компанії через Cloud API</div></div></div>') +
-      metaBeta() +
+      /* Плашки «закритий тест» здесь больше нет: разрешения WhatsApp
+         Meta одобрила, и подключить номер может любой клиент. */
       L('<div class="sub" style="white-space:normal">Потрібні токен і <b>Phone number ID</b> з кабінету ') +
       L('Meta for Developers: розділ WhatsApp → API Setup. Там же вкажіть адресу вебхука ') +
       L('(вона у розділі «Інтеграції»).</div>') +

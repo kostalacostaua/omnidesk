@@ -106,7 +106,7 @@ export const LAND_T: Record<string, Record<string, string>> = {
     'ch.vb.t':'Viber для бізнесу','ch.vb.s':'Клієнти пишуть на назву компанії. Підключення через офіційного партнера.',
     'ch.vbn.t':'Viber номерний','ch.vbn.s':'У роботі.',
     'ready':'працює','soon':'скоро','beta':'закритий тест',
-    'ch.beta':'Instagram, Messenger і WhatsApp Business зараз у закритому тесті: застосунок проходить перевірку Meta, і до її завершення підключити ці канали можуть лише запрошені акаунти. Напишіть нам — додамо вас у тестувальники. Решта каналів працює без обмежень.',
+    'ch.beta':'Instagram і Messenger зараз у закритому тесті: застосунок проходить перевірку Meta, і до її завершення підключити ці канали можуть лише запрошені акаунти. Напишіть нам — додамо вас у тестувальники. Решта каналів працює без обмежень.',
     'how.h':'Три кроки до першого повідомлення','how.lead':'Нічого встановлювати не треба: сервіс працює у браузері та всередині Zoho CRM.',
     'how.s1t':'Реєстрація','how.s1p':'Вводите робочу пошту й код із листа. Пароль вигадувати не потрібно.',
     'how.s2t':'Підключення каналів','how.s2p':'Токен бота, вхід по QR для номера, вхід через Facebook для Instagram і Messenger.',
@@ -173,7 +173,7 @@ export const LAND_T: Record<string, Record<string, string>> = {
     'ch.vb.t':'Viber for Business','ch.vb.s':'Customers write to your company name. Connected through an official partner.',
     'ch.vbn.t':'Viber by number','ch.vbn.s':'In progress.',
     'ready':'live','soon':'soon','beta':'closed beta',
-    'ch.beta':'Instagram, Messenger and WhatsApp Business are in closed beta: the app is under review by Meta, and until that is done only invited accounts can connect these channels. Write to us and we will add you as a tester. Every other channel works without limits.',
+    'ch.beta':'Instagram and Messenger are in closed beta: the app is under review by Meta, and until that is done only invited accounts can connect these channels. Write to us and we will add you as a tester. Every other channel works without limits.',
     'how.h':'Three steps to the first message','how.lead':'Nothing to install: it runs in the browser and inside Zoho CRM.',
     'how.s1t':'Sign up','how.s1p':'Enter your work email and the code from the letter. No password to invent.',
     'how.s2t':'Connect channels','how.s2p':'Bot token, QR sign-in for a phone number, Facebook login for Instagram and Messenger.',
@@ -595,7 +595,7 @@ export const LANDING_HTML = `<!DOCTYPE html>
       ${chCard(ICON_PH, 'ch.tgph')}
       ${chCard(ICON_IG, 'ch.ig', 'beta')}
       ${chCard(ICON_MS, 'ch.ms', 'beta')}
-      ${chCard(ICON_WA, 'ch.wa', 'beta')}
+      ${chCard(ICON_WA, 'ch.wa', 'ready')}
       ${chCard(ICON_VB, 'ch.vb')}
       ${chCard(ICON_VB, 'ch.vbn', 'soon')}
     </div>
