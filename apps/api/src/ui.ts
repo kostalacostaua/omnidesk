@@ -104,8 +104,8 @@ export const INBOX_HTML = `<!DOCTYPE html>
      уезжает под неё, и человек видит переписку, но не видит, куда
      писать. dvh считает видимую часть, а при открытой клавиатуре
      высоту доставляет visualViewport (см. fitHeight). */
-  #app{display:none;grid-template-columns:84px 372px minmax(0,1fr) 320px;height:100vh;height:100dvh}
-  #app.no-card{grid-template-columns:84px 372px minmax(0,1fr)}
+  #app{display:none;grid-template-columns:84px 350px minmax(0,1fr) 310px;height:100vh;height:100dvh}
+  #app.no-card{grid-template-columns:84px 350px minmax(0,1fr)}
   #app[data-view="bots"]{grid-template-columns:84px minmax(0,1fr)}
   #app[data-view="bots"] #list,#app[data-view="bots"] #thread,
   #app[data-view="bots"] #card{display:none}
@@ -117,7 +117,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
      выезжает поверх переписки по нажатию на имя клиента — там же, где
      на широком экране она и стоит, справа. */
   #cardVeil,#cardX{display:none}
-  @media(max-width:1180px){#app{grid-template-columns:84px 340px minmax(0,1fr)}
+  @media(max-width:1180px){#app{grid-template-columns:84px 330px minmax(0,1fr)}
     #app #card{display:none}
     /* Кнопка «Клієнт» прячет третью колонку, а третьей колонки здесь
        уже нет: карточка выезжает поверх переписки по нажатию на имя.
@@ -914,7 +914,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
        Размер задаётся после сокращения background: сокращение сбрасывает
        его в auto, и порядок здесь не косметический. */
     background-size:cover;background-position:center;background-repeat:no-repeat}
-  .avwrap{width:42px;height:42px;box-sizing:border-box}
+  .avwrap{width:38px;height:38px;box-sizing:border-box}
   /* Значок сети сидит в углу аватарки и почти целиком снаружи: сдвинь
      его внутрь на пару точек — и он ляжет на вторую букву инициалов. */
   .chico.sm{width:18px;height:18px;right:-3px;bottom:-3px;border-width:2px}
@@ -2094,6 +2094,493 @@ export const INBOX_HTML = `<!DOCTYPE html>
     .composer{padding:0 12px 12px}
   }
   @media(prefers-reduced-motion:reduce){.rbtn,.rbtn svg{transition:none}}
+  /* ═══ По прототипу: начало ═══ */
+  /* Четвёртый проход: кабинет приведён к утверждённому прототипу.
+     Размеры, отступы и скругления здесь не подобраны на глаз, а
+     перенесены из прототипа числом в число. Стоит последним: при равной
+     силе побеждает нижнее правило.
+
+     Цвет сети задан один раз, переменной: ею красятся и кружок клиента,
+     и значок канала, и полоса в отчёте. */
+  [data-ch^="telegram"],.chico[class*="telegram"]{--c:#2EA8FF}
+  [data-ch^="instagram"],.chico[class*="instagram"]{--c:#E0399B}
+  [data-ch^="messenger"],.chico[class*="messenger"]{--c:#2F7BFF}
+  [data-ch^="whatsapp"],.chico[class*="whatsapp"]{--c:#25C165}
+  [data-ch^="viber"],.chico[class*="viber"]{--c:#7C5CFF}
+  [data-ch="email"],.chico.email{--c:#F29D38}
+  [data-ch="webchat"],.chico.webchat{--c:#14B8A6}
+  .chico[class]{background:var(--c,#6A6D66);border-radius:50%}
+
+  /* Аватар клиента: кружок цвета сети, белые буквы, значок сети в углу
+     белой точкой. */
+  /* Размер обёртки задан один раз, выше, там же, где аватарка: значок сети
+     считает свой угол от обёртки. */
+  .avwrap{position:relative;flex:none;align-self:center;line-height:1}
+  .avwrap .av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;margin:0;
+    background-color:var(--c,#6A6D66);color:#fff;font-weight:600;font-size:13px;letter-spacing:0;
+    background-size:cover;background-position:center}
+  .avwrap .chico.sm{position:absolute;right:-4px;bottom:-4px;width:18px;height:18px;border:0;
+    background:var(--panel);color:var(--c,#6A6D66);box-shadow:0 0 0 1px var(--line)}
+  .avwrap .chico.sm svg{width:11px;height:11px}
+  .avwrap.lg,.avwrap.lg .av{width:64px;height:64px}
+  .avwrap.lg .av{font-size:20px}
+  .avwrap.lg .chico.sm{width:22px;height:22px;right:-2px;bottom:-2px}
+  .avwrap.lg .chico.sm svg{width:13px;height:13px}
+
+  /* Плашка времени в строке списка. */
+  .conv .wt,.conv .tm{min-width:4.2em;text-align:center;font-size:12.5px;font-weight:600;
+    padding:5px 10px;border-radius:999px;background:var(--panel2);color:var(--t1);
+    white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+  .conv.on .wt,.conv.on .tm,.conv:hover .wt,.conv:hover .tm{background:var(--panel)}
+  .conv .wt.hot,.conv.on .wt.hot,.conv:hover .wt.hot{background:var(--attention);color:#2A0E02}
+  .conv .tm.ok,.conv.on .tm.ok,.conv:hover .tm.ok{background:var(--grad);color:var(--on-grad)}
+  .conv .pv i{font-style:normal;color:var(--t3)}
+  /* Ответили и ждём клиента: строка отступает на второй план. */
+  .conv.answered{opacity:.62}
+  .conv.answered:hover,.conv.answered.on{opacity:1}
+
+  /* Сообщение. Время стоит под пузырём, а не в нём: в пузыре остаётся
+     только сказанное. */
+  .mwrap{gap:3px}
+  .mwrap>.meta{font-size:12px;color:var(--t3);padding:0 6px;display:flex;gap:8px;align-items:center}
+  .m{padding:10px 14px;border-radius:20px;font-size:15px;line-height:1.42;overflow-wrap:anywhere}
+  .m.in{background:var(--panel2);border:0;border-bottom-left-radius:7px}
+  .m.out,.m.bot{background:var(--mine);color:var(--on-mine);border:0;border-bottom-right-radius:7px}
+  .m.failed{background:var(--crit-bg);color:var(--crit)}
+  .mwrap.tail.out .m{border-top-right-radius:20px}
+  .mwrap.tail.in .m{border-top-left-radius:20px}
+  #msgs .note{align-self:stretch;max-width:none;padding:10px 14px;border-radius:16px;
+    background:var(--note-bg);border:0;font-size:14px}
+  .dsep{align-self:center;font-size:12.5px;font-weight:600;color:var(--t3);padding:6px 0;margin:0;
+    background:none}
+
+  /* Поле ответа: серая плашка, в ней быстрые ответы белыми пилюлями,
+     само поле без рамки, внизу переключатель «кому» и кнопка. */
+  .cbox{border-radius:24px;background:var(--panel2);border:0;padding:10px;box-shadow:none;
+    transition:background-color .3s ease}
+  .cbox.note-on{background:var(--note-bg);border:0}
+  .cchips{padding:0 4px 6px;gap:6px}
+  .cchip,.cchip.ai{height:auto;font-size:13px;font-weight:600;padding:6px 12px;border-radius:999px;
+    background:var(--panel);color:var(--t1);transition:transform .5s var(--spring)}
+  .cchip:hover,.cchip.ai:hover{background:var(--panel);color:var(--t1);transform:scale(1.06)}
+  .cchip:active{transform:scale(.92)}
+  .cchip.ai svg{width:15px;height:15px;color:var(--ai)}
+  .composer textarea,.composer textarea:hover,.composer textarea:focus{padding:8px;font-size:15px;
+    min-height:58px;background:none;border:0;box-shadow:none;line-height:1.42}
+  .crow{padding:0;gap:8px}
+  .crow .vr,.chint{display:none}
+  .cmode{display:flex;padding:4px;border-radius:999px;background:var(--line);flex:none}
+  .cmode button{height:auto;padding:6px 12px;font-size:13px;font-weight:600;border-radius:999px;
+    border:0;background:transparent;color:var(--t2);white-space:nowrap}
+  .cmode button:hover{background:transparent;color:var(--t1)}
+  .cmode button.on{background:var(--panel);color:var(--t1);box-shadow:var(--lift)}
+  .crow .icob{width:34px;height:34px;border-radius:50%;border:0;background:transparent}
+  .crow .icob:hover{background:var(--panel)}
+  .csend{height:42px;padding:0 18px;border-radius:999px;font-size:14.5px;font-weight:600;
+    background:var(--accent);color:var(--on-accent)}
+  .csend svg{display:none}
+
+  /* Карточка клиента: имя по центру, контакт серой плиткой, остальное —
+     подпись и содержимое, заметки жёлтой плашкой. */
+  #card{padding:18px;display:flex;flex-direction:column;gap:14px}
+  #card .chead{padding:4px 0;border:0;gap:6px}
+  #card .chead .cnm{font-size:18px;font-weight:600;letter-spacing:0}
+  #card .chead .csub{font-size:13px;color:var(--t2)}
+  #card .sec,#card .sec:last-child{margin:0;padding:0;background:none;border:0;border-radius:0}
+  #card .sec.c-contact{background:var(--panel2);border-radius:22px;padding:16px;gap:10px}
+  #card .sec.c-contact .sh{display:none}
+  #card .fld{font-size:14px}
+  #card .fld label{font-size:14px;color:var(--t2)}
+  #card .fld input,#card .fld input:hover,#card .fld input#cPh{font:600 14px var(--font);
+    text-align:right;padding:0;height:auto;color:var(--t1)}
+  #card .fld input:focus{background:transparent}
+  #card .fld input::placeholder{color:var(--t3);font-weight:500}
+  #card .sh{font-size:12.5px;font-weight:600;color:var(--t2);margin:0 0 8px;letter-spacing:0;
+    text-transform:none}
+  #card .tag,#card .tagadd{height:auto;font-size:12.5px;font-weight:600;padding:5px 11px;
+    border-radius:999px;background:var(--panel2);color:var(--t1);border:0}
+  #card .tagadd{color:var(--t3)}
+  #card .sec.c-notes{background:var(--note-bg);border-radius:18px;padding:12px 14px}
+  #card .sec.c-notes textarea,#card .sec.c-notes textarea:focus{background:transparent;border:0;
+    box-shadow:none;padding:0;font-size:14px;min-height:44px}
+  #card .kv2{background:none;padding:0;border-radius:0;font-size:14px}
+
+  @media(min-width:821px){
+    /* Каркас. Отступ слева вернулся: панель разделов стоит на холсте с
+       тем же полем, что и панели справа. */
+    #app{gap:10px;padding:10px}
+    #rail{padding:8px 0 6px;gap:4px;background:transparent}
+    #rail .logo{width:44px;height:44px;border-radius:15px;margin-bottom:12px}
+    .rbtn{width:68px;padding:8px 0 6px;border-radius:18px;font-size:11px;font-weight:600;gap:4px;
+      color:var(--t2)}
+    .rbtn svg{width:21px;height:21px}
+    .rbtn.on{background:var(--panel);color:var(--t1);box-shadow:var(--lift)}
+    .rbtn.on svg{transform:scale(1.1)}
+    .rbtn .cnt{right:12px;top:3px;min-width:19px;height:19px;padding:0 5px;border-radius:999px;
+      background:var(--attention);color:#2A0E02;font-size:11px;font-weight:700;border:0;
+      display:grid;place-items:center;line-height:1}
+    .rbtn.rmini{width:40px;height:40px;border-radius:50%;padding:0}
+    .rbtn.rmini:hover{background:var(--panel)}
+    .rav{width:40px;height:40px;border-radius:50%;background:var(--accent);color:var(--on-accent);
+      font-size:13px;font-weight:600;margin-top:8px}
+
+    /* Список. */
+    .lhead{padding:0;gap:0;border-bottom:0}
+    .lhead .top{padding:16px 16px 10px;gap:8px}
+    .lhead b{font-size:20px;letter-spacing:-.04em;margin-right:auto}
+    .wchip{margin:0;padding:5px 11px;font-size:12.5px}
+    .lhead .lacts{margin:0;gap:2px}
+    .lhead .lacts .iq{width:32px;height:32px;background:transparent;border:0;color:var(--t2)}
+    .lhead .lacts .iq:hover{background:var(--panel2);color:var(--t1)}
+    .lhead .lacts .iq.on{background:var(--panel2);color:var(--t1);border:0}
+    .lhead .lacts .iq.dark{background:var(--accent);color:var(--on-accent)}
+    .lsearch{margin:0 12px 10px;height:44px;border-radius:999px;background:var(--panel2);border:0;
+      padding:0 12px 0 14px}
+    .lsearch input,.lsearch input:hover,.lsearch input:focus{height:44px;font-size:15px}
+    .lsearch .kbd{font:600 11px var(--font);color:var(--t3);padding:3px 7px;border-radius:7px;
+      background:var(--panel);border:0}
+    .lhead .seg{margin:0 12px 8px;padding:4px;border-radius:999px;background:var(--panel2);border:0}
+    .lhead .seg button{height:auto;padding:8px 6px;font-size:13.5px;font-weight:600;color:var(--t2)}
+    .lhead .seg button.on{background:var(--panel);color:var(--t1);box-shadow:var(--lift)}
+    .lhead .seg .n{font-weight:500;color:var(--t3);margin-left:5px}
+    .lhead .filters{margin:0 12px 8px}
+    #convs{border-top:0;padding:0 8px 8px}
+    .qgrp{padding:12px 10px 6px}
+
+    /* Строка: аватар, имя с превью, плашка времени по центру высоты. */
+    .conv{margin:0;padding:10px;gap:12px;border-radius:18px;border:0;align-items:center;
+      transition:background-color .3s ease,opacity .4s ease}
+    .conv:hover{background:var(--panel2)}
+    .conv .body{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;
+      align-items:center}
+    .conv .r1,.conv .r2{display:contents}
+    .conv .nm{grid-column:1;grid-row:1;font-size:15px;font-weight:600;line-height:1.42}
+    .conv .wt,.conv .tm{grid-column:2;grid-row:1 / span 2;align-self:center}
+    .conv .pv{grid-column:1;grid-row:2;font-size:13.5px;color:var(--t2);line-height:1.42}
+    .conv .r3{grid-column:1 / -1;grid-row:3;margin-top:6px}
+    /* Число непрочитанных в строке не пишем: о новом говорит точка перед
+       именем, а сколько там сообщений, видно, когда разговор открыт. */
+    .conv .badge{display:none}
+    .conv.unread .nm::before{content:"";display:inline-block;width:9px;height:9px;
+      border-radius:50%;background:var(--attention);margin-right:6px;vertical-align:1px}
+
+    /* Шапка переписки. */
+    .thead{padding:12px 14px;gap:12px;min-height:0;background:transparent;
+      border-bottom:1px solid var(--line)}
+    .thead .who{gap:12px}
+    .thead .nm{font-size:16px;font-weight:600;letter-spacing:0}
+    .thead .sub{font-size:13px;color:var(--t2)}
+    .thead .sub .chico.xs{display:none}
+    .thead .acts{gap:8px}
+    .thead .acts .asel{height:34px;border-radius:999px;background-color:var(--panel2);border:0;
+      font-size:13.5px;font-weight:600;padding:0 32px 0 13px;color:var(--t1)}
+    .thead .acts button.mini,.thead .acts button.take{height:34px;border-radius:999px;
+      background:var(--panel2);border:0;font-size:13.5px;font-weight:600;padding:0 13px;
+      color:var(--t1)}
+    .thead .acts button.mini:hover{background:var(--panel2);transform:scale(1.04)}
+    .thead .acts .iq{width:34px;height:34px;padding:0}
+
+    /* Лента прижата к низу: последняя реплика стоит у поля ответа, а
+       не под шапкой, когда сообщений мало. */
+    #msgs{padding:16px;gap:8px}
+    #msgs>:first-child{margin-top:auto}
+    .mwrap{max-width:min(520px,86%)}
+    .composer{padding:0 10px 10px}
+  }
+
+  /* Мелочи, которые видны только рядом с прототипом. */
+  .thead .nm{line-height:1.3;margin:0}
+  .thead .sub{margin:0;line-height:1.3}
+  .cmode{order:-1}
+  /* «Зберегти» появляется, когда поле контакта в работе: пока человек
+     только читает карточку, кнопке в ней делать нечего. */
+  #card .sec.c-contact #cSave{display:none;align-self:flex-start;margin-top:2px}
+  #card .sec.c-contact:focus-within #cSave{display:inline-flex}
+  #card .sec:has(>.kv2:empty){display:none}
+  #card .sec.c-contact .fld:last-of-type{margin-bottom:0}
+  .thead .who{flex:1 1 0;min-width:0}
+  .thead .sub{flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+  #card #cOk:empty{display:none}
+  .thead .sub .sep{margin:0}
+  @media(max-width:820px){
+    /* На телефоне в ряд под полем должны влезть переключатель, три
+       значка и кнопка: поджимаем поля, а не прячем действия. */
+    .crow{gap:2px}
+    .crow .icob{width:32px;height:32px}
+    .cmode{margin-right:4px}
+    .cmode button{padding:6px 9px;font-size:12.5px}
+    .csend{height:40px;padding:0 14px;margin-left:4px}
+  }
+  @media(min-width:821px){.thead{height:auto;min-height:62px}}
+
+  /* ── Разделы ──────────────────────────────────────────────────────
+     Страница занимает всю ширину рядом с панелью разделов, как в
+     прототипе: заголовок слева, действие справа, под ними плитки.
+     Узкая колонка по центру оставляла две трети экрана пустыми. */
+  .pg-head h2{font-family:var(--font-display);font-weight:600;line-height:1.2;
+    font-size:clamp(22px,2.6vw,30px);letter-spacing:-.045em}
+  .pg-head p{margin:4px 0 0;font-size:15px;line-height:1.42;color:var(--t2);max-width:44em}
+  .pg-head{align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+  .pg-head>button,.pg-head>.acts>button{height:42px;padding:0 18px;font-size:14.5px;font-weight:600;
+    border-radius:999px;white-space:nowrap}
+  .pg-sec{margin-top:22px}
+  .pg-sec h3,.card>h3{font-family:var(--font-display);font-weight:600;font-size:17px;
+    letter-spacing:-.035em;text-transform:none;color:var(--t1);margin:0 0 12px;line-height:1.3}
+  @media(min-width:821px){
+    .pg,.pg.wide{max-width:none;margin:0;padding:14px 6px 30px 0}
+  }
+
+  /* Белая панель и серая плитка — две поверхности, из которых собраны
+     все разделы. Панель держит содержимое, плитка — отдельный предмет
+     внутри неё или на холсте. */
+  .card{background:var(--panel);border:0;border-radius:26px;box-shadow:var(--lift);padding:18px}
+  .pg>.card+.card,.pg-sec>.card+.card{margin-top:12px}
+  .hint{font-size:13px;color:var(--t2);line-height:1.45}
+
+  /* Кнопки. Главная — чёрная пилюля, второстепенная — серая. */
+  button.ghost{background:var(--panel2);border:0;color:var(--t1);font-weight:600}
+  button.ghost:hover{background:var(--panel2);color:var(--t1);transform:scale(1.04)}
+  .card button.ghost.mini,.pg button.ghost.mini{height:34px;padding:0 13px;font-size:13.5px}
+
+  /* Поля: серая заливка без рамки, в фокусе обводка чернилами. */
+  .pg input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  .pg select,.pg textarea{background-color:var(--panel2);border:0;border-radius:14px;
+    min-height:44px;padding:0 14px;font-size:15px;box-shadow:none}
+  .pg textarea{padding:12px 14px;line-height:1.42}
+  .pg input:focus,.pg select:focus,.pg textarea:focus{box-shadow:0 0 0 2px var(--t1);border:0}
+  .pg .card .card input:not([type="checkbox"]):not([type="radio"]),
+  .pg .tile input:not([type="checkbox"]):not([type="radio"]),.pg .tile select{background-color:var(--panel2)}
+
+  /* Переключатель. */
+  .sw{width:48px;height:29px;border-radius:999px;background:var(--line2);margin:0;border:0}
+  .sw::after{left:3px;top:3px;width:23px;height:23px;background:#fff;
+    box-shadow:0 2px 6px rgba(0,0,0,.22);transition:transform .6s var(--spring)}
+  .sw:checked::after{transform:translateX(19px)}
+
+  /* Вкладки внутри раздела — тот же переключатель-пилюля, что в списке. */
+  .tabs{display:inline-flex;gap:0;padding:4px;border-radius:999px;background:var(--panel2);border:0;
+    margin:0 0 14px;max-width:100%;overflow-x:auto}
+  .tabs .tab{height:auto;padding:8px 14px;border:0;border-radius:999px;background:transparent;
+    font-size:13.5px;font-weight:600;color:var(--t2);white-space:nowrap;margin:0}
+  .tabs .tab:hover{background:transparent;color:var(--t1)}
+  .tabs .tab.on{background:var(--panel);color:var(--t1);box-shadow:var(--lift)}
+  .tabs .tab.on::after,.tabs .tab::after{display:none}
+
+  /* Числа: серая плитка, подпись сверху, цифра заголовочным шрифтом. */
+  .nums{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));margin:0}
+  .numbox{background:var(--panel2);border:0;border-radius:22px;padding:16px;display:flex;
+    flex-direction:column-reverse;justify-content:flex-end;gap:4px;box-shadow:none;min-width:0}
+  .numbox .n{font-family:var(--font-display);font-weight:600;font-size:38px;line-height:1;
+    letter-spacing:-.04em;margin:6px 0 0}
+  .numbox .l{font-size:13px;color:var(--t2);margin:0;text-transform:none;letter-spacing:0}
+  .card .nums{gap:10px}
+  .card .numbox{border-left:0}
+
+  /* ── Канали ── */
+  .chgrid{gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+  .chcard{background:var(--panel2);border:0;border-radius:22px;padding:16px;display:flex;
+    flex-direction:column;gap:14px;box-shadow:none;
+    transition:transform .6s var(--spring),opacity .4s ease}
+  .chcard:hover{transform:translateY(-3px);box-shadow:none}
+  .chcard .top{gap:12px;align-items:center}
+  .chcard .chico{width:44px;height:44px;transition:transform .6s var(--spring)}
+  .chcard:hover .chico{transform:rotate(-8deg) scale(1.08)}
+  .chcard .nm{font-size:16px;font-weight:600;letter-spacing:0}
+  .chcard .sub{font-size:13.5px;color:var(--t2);margin:0}
+  .chcard .foot{background:var(--panel);border:0;border-radius:14px;padding:10px 12px;margin:0;
+    min-height:54px;gap:10px;font-size:13.5px;justify-content:flex-start;flex-wrap:wrap;
+    transition:background-color .4s ease}
+  .chcard .foot .d{width:8px;height:8px;border-radius:50%;background:var(--t3);flex:none}
+  .chcard .foot .d.ok{background:var(--good-dot);
+    box-shadow:0 0 0 4px color-mix(in srgb,var(--good-dot) 22%,transparent)}
+  .chcard .foot .d.bad{background:var(--crit)}
+  .chcard .foot .g{flex:1;min-width:0}
+  .chcard .foot b{display:block;font-weight:600}
+  .chcard .foot .g span{display:block;color:var(--t2);font-size:12.5px}
+  .chcard.bd .foot{background:var(--crit-bg)}
+  .chcard.bd .foot b{color:var(--crit)}
+  .chcard.off{opacity:.6}
+  .chcard.off:hover{opacity:1}
+  .chcard .go,.chcard .go:hover{height:34px;padding:0 13px;border-radius:999px;background:var(--panel2);
+    color:var(--t1);font-size:13.5px;font-weight:600;flex:none}
+  .chcard.bd .go,.chcard.bd .go:hover{background:var(--accent);color:var(--on-accent)}
+  .chsum{font-size:13.5px;margin:-6px 0 16px;color:var(--t2)}
+
+  /* Плитки подключения: белые панели с названием сети. */
+  .pg .grid{gap:12px}
+  .pg .grid>.tile{background:var(--panel);border:0;border-radius:26px;box-shadow:var(--lift);
+    padding:18px;cursor:default}
+  .pg .grid>.tile .chico{width:44px;height:44px}
+  .pg .grid>.tile .ttl{font-size:16px;font-weight:600}
+  .pg .grid>.tile .sub{font-size:13.5px;color:var(--t2)}
+  .chcard .go.ic,.chcard .go.ic:hover{width:34px;padding:0;display:grid;place-items:center}
+  .chcard .go.ic svg{width:17px;height:17px}
+  .chcard .go.ic svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
+    stroke-linejoin:round}
+  .chsum,.chsum *{font-size:13.5px}
+
+  /* ── Сценарії: серая плитка, в ней цепочка белых блоков ── */
+  .sclist{display:grid;gap:12px}
+  .sc{background:var(--panel2);border-radius:22px;padding:16px;min-width:0}
+  .sc.off{opacity:1}
+  .sc-h{display:flex;align-items:center;gap:12px}
+  .sc-h b{font-weight:600;font-size:16px;flex:1;min-width:0}
+  .sc-h .s{font-size:13px;color:var(--t2);margin:0;white-space:nowrap}
+  .sc-flow{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .sc-flow .fl{flex:1 1 150px;padding:12px;border-radius:16px;background:var(--panel);font-size:13.5px;
+    line-height:1.42;min-width:0;overflow-wrap:anywhere;
+    transition:transform .6s var(--spring),opacity .4s ease}
+  .sc-flow .fl small{display:block;font-size:11.5px;font-weight:700;color:var(--t3);margin-bottom:3px}
+  .sc.off .fl{opacity:.45;transform:scale(.97)}
+  .sc-f{margin-top:12px;padding:0;border:0;font-size:12.5px}
+  .sc-f button.ghost.mini{background:var(--panel)}
+
+  /* ── Звіти: обзор плитками ── */
+  .kpis{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+  .kpi{background:var(--panel2);border-radius:22px;padding:16px;min-width:0}
+  .kpi>span{display:block;font-size:13px;color:var(--t2)}
+  .kpi>b{display:block;font-family:var(--font-display);font-weight:600;letter-spacing:-.04em;
+    font-size:clamp(28px,3vw,38px);line-height:1.05;margin:6px 0 8px}
+  .dl{font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px;display:inline-flex;gap:4px}
+  .dl.up{background:color-mix(in srgb,var(--good-dot) 20%,transparent);
+    color:color-mix(in srgb,var(--good-dot) 70%,var(--t1))}
+  .dl.dn{background:var(--crit-bg);color:var(--crit)}
+  .dl.fl{background:var(--line);color:var(--t2)}
+  .kpi.solid{background:var(--hero);color:var(--on-hero);box-shadow:var(--hero-edge);
+    display:flex;align-items:center;gap:16px}
+  .ringw{position:relative;width:76px;height:76px;flex:none}
+  .ringw svg{width:100%;height:100%;transform:rotate(-90deg);display:block}
+  .ringw circle{fill:none;stroke-width:9;stroke-linecap:round}
+  .ringw .bg{stroke:color-mix(in srgb,var(--on-hero) 16%,transparent)}
+  .ringw .fg{stroke:url(#rpG);stroke-dasharray:264;transition:stroke-dashoffset 1.2s var(--spring)}
+  .ringw b{position:absolute;inset:0;display:grid;place-items:center;font-size:17px;
+    font-family:var(--font-display);font-weight:600;letter-spacing:-.04em}
+  .ringt span{display:block;font-size:13px;color:var(--on-hero2)}
+  .ringt em{display:block;font-style:normal;font-size:13px;margin-top:4px}
+  .bento{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);margin-top:12px}
+  .bento .card{margin:0}
+  @media(min-width:1000px){.bento{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}}
+  .chart{display:flex;align-items:flex-end;gap:10px;height:190px;margin-top:16px}
+  .chart>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;height:100%;
+    justify-content:flex-end;font-size:12px;color:var(--t3);min-width:0}
+  .chart em{font-style:normal;font-weight:600;color:var(--t1);font-size:12px}
+  .chart i{display:block;width:100%;max-width:38px;border-radius:999px;background:var(--line);
+    transition:height 1s var(--spring)}
+  .chart>div.on i{background:linear-gradient(0deg,var(--brand1),var(--brand2))}
+  .chart>div.on{color:var(--t1);font-weight:600}
+  .hb{display:grid;grid-template-columns:110px minmax(0,1fr) 36px;gap:12px;align-items:center;
+    font-size:14px;padding:7px 0}
+  .hb span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hb u{display:block;text-decoration:none}
+  .hb i{display:block;height:10px;border-radius:999px;background:var(--c,var(--t3));
+    transition:width 1.1s var(--spring)}
+  .hb em{font-style:normal;font-weight:600;text-align:right}
+  .tbr{display:flex;align-items:center;gap:10px;padding:10px 0;font-size:14px;
+    border-top:1px solid var(--line)}
+  .tbr .tav{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:11px;
+    font-weight:600;flex:none}
+  .tbr .tn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbr b{font-weight:600;white-space:nowrap}
+  .split{display:flex;height:14px;border-radius:999px;overflow:hidden;background:var(--line);
+    margin:14px 0 10px}
+  .split i{display:block;background:var(--grad);transition:width 1.1s var(--spring)}
+  .kv3{display:grid;grid-template-columns:1fr auto;gap:10px 12px;font-size:14px}
+  .kv3 span{color:var(--t2)}
+  .kv3 b{font-weight:600;text-align:right}
+  .rp-more{margin-top:12px}
+
+  /* Шапка отчёта: период — белая пилюля, фильтры рядом с ней. */
+  .rpseg{padding:4px;border-radius:999px;background:var(--panel);border:0;box-shadow:var(--lift)}
+  .rpseg button{height:auto;padding:8px 14px;border-radius:999px;font-size:13.5px;font-weight:600}
+  .rpseg button:hover{background:transparent}
+  .rpseg button.on{background:var(--panel2);color:var(--t1)}
+  .rpbar .fbtn{height:42px;border-radius:999px;background:var(--panel);border:0;
+    box-shadow:var(--lift);padding:0 16px;font-size:13.5px;font-weight:600}
+  .rpbar button.ghost.mini{height:42px;padding:0 16px}
+  .pg .card{max-width:none}
+  .numbox{flex-direction:column}
+  .numbox .l{order:-1}
+  .numbox .dlt{order:2;align-self:flex-start;font-size:12.5px;font-weight:600;padding:3px 9px;
+    border-radius:999px;margin-top:8px;position:static}
+  .dl{white-space:nowrap}
+  .rprow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    margin-bottom:14px}
+  .rprow .tabs{margin:0}
+  .rprow .rpbar{display:flex;gap:8px;margin:0;flex-wrap:wrap}
+  .rprow .rpbar .fbtn{flex:none;min-width:150px}
+
+  /* ── Шаблони: слева список, справа форма и папки ── */
+  @media(min-width:1100px){
+    .qr-pg{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;align-items:start;
+      grid-template-areas:"head head" "list form" "list fold"}
+    .qr-pg>.pg-head{grid-area:head;margin-bottom:6px}
+    .qr-pg>.card{margin:0}
+    .qr-pg>.card:nth-of-type(2){grid-area:form}
+    .qr-pg>.card:nth-of-type(3){grid-area:fold}
+    .qr-pg>.card:nth-of-type(4){grid-area:list}
+  }
+  .qr-pg .item{display:flex;align-items:center;gap:12px;padding:12px 0;border:0;
+    border-top:1px solid var(--line);background:none;border-radius:0}
+  .qr-pg .qfd+.item,.qr-pg h3+.item{border-top:0}
+  .qr-pg .item>div:first-child{display:flex;align-items:center;gap:12px;flex:1 1 0;min-width:0}
+  .qr-pg .item .t{flex:none}
+  .qr-pg .item .t code{font:600 13.5px var(--font);padding:5px 11px;border-radius:999px;
+    background:var(--panel2);color:var(--t1)}
+  .qr-pg .item .s{color:var(--t2);font-size:14px;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;margin:0;min-width:0}
+  .qr-pg .item .mvsel{min-height:34px;height:34px;border-radius:999px;font-size:13px;
+    padding:0 28px 0 12px;max-width:130px}
+  /* Действия над шаблоном появляются под указателем: в покое строка —
+     это имя и текст, как в списке. На сенсорном экране они видны всегда. */
+  @media(hover:hover){
+    .qr-pg .item>div:last-child{opacity:0;transition:opacity .2s ease}
+    .qr-pg .item:hover>div:last-child,.qr-pg .item:focus-within>div:last-child{opacity:1}
+  }
+  .qr-pg .qfd{font-size:12.5px;font-weight:600;color:var(--t2);padding:6px 0 2px;display:flex;gap:8px}
+  .qr-pg .item{position:relative}
+  @media(hover:hover){
+    .qr-pg .item>div:last-child{position:absolute;right:0;top:50%;transform:translateY(-50%);
+      background:var(--panel);padding-left:12px;pointer-events:none}
+    .qr-pg .item:hover>div:last-child,.qr-pg .item:focus-within>div:last-child{pointer-events:auto}
+  }
+
+  /* ── Інтеграції: плитки CRM — те же плитки, что у каналов ── */
+  .tiles{gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+  .chcard.crm{cursor:pointer}
+  .chico.zoho{--c:#E5484D}
+  .chico.bitrix{--c:#2EA8FF}
+  .chico.pipedrive{--c:#121310}
+  .chcard.crm .chico{font-size:14px;font-weight:600;color:#fff;letter-spacing:0}
+  .chcard .go.solid{display:inline-flex;align-items:center;background:var(--accent);
+    color:var(--on-accent)}
+
+  /* ── Налаштування ── */
+  .setnav{display:inline-flex;gap:0;padding:4px;border-radius:999px;background:var(--panel2);border:0;
+    margin:0 0 14px;max-width:100%;overflow-x:auto}
+  .snav,.snav:hover{height:auto;padding:8px 14px;margin:0;border:0;border-radius:999px;
+    background:transparent;font-size:13.5px;font-weight:600;color:var(--t2);white-space:nowrap}
+  .snav:hover{color:var(--t1)}
+  .snav.on,.snav.on:hover{background:var(--panel);color:var(--t1);box-shadow:var(--lift)}
+  .prof{background:var(--panel);border:0;border-radius:26px;box-shadow:var(--lift);padding:18px;
+    margin-bottom:12px}
+  .prof-av{width:64px;height:64px;font-size:20px;font-weight:600}
+  .prof-nm{font-size:18px;font-weight:600;letter-spacing:0}
+  .prof-sub{font-size:13px;color:var(--t2)}
+  .prow{padding:13px 0;align-items:center;border-bottom:1px solid var(--line)}
+  .prow .pk{font-size:14px;color:var(--t2);padding:0}
+  .prow .pv{font-size:14px;font-weight:600}
+  .prow .pv .hint{font-weight:400}
+  .pill{font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:999px;
+    background:var(--panel2);color:var(--t1)}
+  .pill.ok,.pill.good{background:var(--grad);color:var(--on-grad);padding:5px 11px}
+  .pill.warn{padding:5px 11px}
+  .pill.crit{padding:5px 11px}
+  .tbr .tav{background:var(--panel2)!important;color:var(--t1)!important}
+  .kpi>span.dl{display:inline-flex;color:inherit;font-size:12.5px}
+  .kpi>span.dl.up{color:color-mix(in srgb,var(--good-dot) 70%,var(--t1))}
+  .kpi>span.dl.dn{color:var(--crit)}
+  .kpi>span.dl.fl{color:var(--t2)}
+  /* ═══ По прототипу: конец ═══ */
 </style>
 </head>
 <body>
@@ -2203,8 +2690,10 @@ export const INBOX_HTML = `<!DOCTYPE html>
   <div id="list">
     <div class="lhead">
       <div class="top"><button class="burg" id="burgList" data-icon="menu"
-          aria-label="Розділи" data-ta></button><b data-t>Черга</b><span class="wchip" id="waitChip" style="display:none"></span>
+          aria-label="Розділи" data-ta></button><b id="listTitle" data-t>Черга</b><span class="wchip" id="waitChip" style="display:none"></span>
         <div class="lacts">
+          <button class="iq" id="qToggle" data-icon="queue"
+            aria-label="Черга: спершу ті, хто чекає найдовше" data-ta></button>
           <button class="iq" id="fToggle" data-icon="filter"
             aria-label="Фільтри" data-ta></button>
           <button class="iq" id="cardBtn" data-icon="side"
@@ -2442,6 +2931,19 @@ function fmtTime(iso){
     : d.toLocaleDateString(locale(),{day:'2-digit',month:'2-digit'});
 }
 
+/* Сколько прошло: «щойно», «5 хв тому», «3 год тому», «2 дн тому».
+   Для подписей вроде «останнє повідомлення …», где точное время
+   читать незачем, а давность — как раз то, что нужно. */
+function agoText(iso){
+  var ms = Date.now() - new Date(iso).getTime();
+  if (!(ms > 60000)) return L('щойно');
+  var m = Math.floor(ms / 60000);
+  if (m < 60) return m + L(' хв тому');
+  var h = Math.floor(m / 60);
+  if (h < 24) return h + L(' год тому');
+  return Math.floor(h / 24) + L(' дн тому');
+}
+
 /* Подпись дня в ленте. «Сьогодні» и «Вчора» словами, дальше — дата без
    года, пока год тот же: год в подписи каждого дня читается как часть
    номера, а не как сведение. */
@@ -2534,8 +3036,20 @@ function convName(c){
 function initials(name){
   var s = String(name || '?').trim();
   if (!s) return '?';
-  var parts = s.split(' ').filter(Boolean);
-  return (parts.length > 1 ? parts[0].charAt(0) + parts[1].charAt(0) : s.slice(0,2)).toUpperCase();
+  /* Кавычки и знаки в буквы не идут: у «Школа «Крок»» в кружке стояло
+     «Ш«», а у номера телефона — плюс. */
+  var junk = '«»“”„"()[]{}.,!?#@*_+/|:;<>-';
+  var clean = function(w){
+    var o = '';
+    for (var i = 0; i < w.length; i++){
+      var ch = w.charAt(i);
+      if (junk.indexOf(ch) < 0 && ch !== "'") o += ch;
+    }
+    return o;
+  };
+  var parts = s.split(' ').map(clean).filter(Boolean);
+  if (!parts.length) return '?';
+  return (parts.length > 1 ? parts[0].charAt(0) + parts[1].charAt(0) : parts[0].slice(0,2)).toUpperCase();
 }
 
 /* Цвет аватара выводится из имени, а не назначается случайно: один
@@ -2560,6 +3074,18 @@ function avStyle(seed){
 
 var lastList = null;
 
+/* Очередь можно выключить. Тогда список открытых — обычная лента: без
+   групп, свежее сверху. Кому-то очередь — рабочий порядок, а кому-то
+   привычнее видеть наверху последний разговор; спорить с привычкой
+   оператора кабинету незачем. Выбор живёт в браузере: это вкус одного
+   человека, а не настройка компании. */
+var QUEUE = (function(){ try { return localStorage.getItem('rz.queue') !== '0' } catch(e){ return true } })();
+function paintQueue(){
+  var t = el('listTitle'), b = el('qToggle');
+  if (t) t.textContent = L(QUEUE ? 'Черга' : 'Чати');
+  if (b) b.classList.toggle('on', QUEUE);
+}
+
 function query(){
   /* Ищем во всех диалогах, а не в выбранном срезе: человек ищет
      разговор, а не разговор среди открытых, и «ничего не знайдено»
@@ -2572,6 +3098,7 @@ function query(){
   if (F.statusId.length) p.push('statusId=' + encodeURIComponent(F.statusId.join(',')));
   if (DRILL) p.push('id=' + encodeURIComponent(DRILL));
   if (F.q) p.push('q=' + encodeURIComponent(F.q));
+  if (!QUEUE) p.push('order=recent');
   return '/conversations?' + p.join('&');
 }
 
@@ -2641,7 +3168,7 @@ function renderList(){
      Порядок внутри задаёт сервер — первым стоит тот, кто ждёт дольше
      всех. В закрытых и в поиске групп нет: там ищут разговор, а не
      решают, кому отвечать. */
-  var queue = !F.q && F.status === 'open';
+  var queue = QUEUE && !F.q && F.status === 'open';
   var nWait = 0;
   convs.forEach(function(c){ if (c.waiting_since) nWait++ });
   var headWait = false, headRest = false;
@@ -2661,6 +3188,10 @@ function renderList(){
     }
     var unread = c.unread_count > 0;
     var who = c.assignee_name || c.assignee_email;
+    /* Ответили и ждём клиента. Вместо времени — плашка «відповіли»:
+       про такой разговор важно одно — что он не висит на нас. Само
+       время осталось в подсказке. */
+    var answered = !c.waiting_since && c.status !== 'resolved' && c.last_direction === 'out';
     /* Третья строка — только когда в ней есть что сказать. Пустая
        строка меток в каждом диалоге забирала по десять точек высоты
        на списке из тридцати строк: полтора диалога. */
@@ -2675,21 +3206,21 @@ function renderList(){
       (c.tags || []).map(function(t){ return '<span class="chip">' + esc(t) + '</span>' }).join('');
     var marks = chips ? '<div class="r3">' + chips + '</div>' : '';
     return group + '<div class="conv' + (current === c.id ? ' on' : '') + (unread ? ' unread' : '') +
-      (c.waiting_since ? ' waiting' : '') +
+      (c.waiting_since ? ' waiting' : '') + (answered ? ' answered' : '') +
       '" data-id="' + c.id + '">' +
-      '<div class="avwrap">' +
-        '<div class="av" data-av="' + c.contact_id + '" style="' +
-          avStyle(c.display_name || c.phone_e164 || c.id) + '">' +
-          esc(initials(c.display_name || c.phone_e164)) + '</div>' +
-        chBadge(c.channel_type) +
-      '</div>' +
+      chAvatar(c.channel_type, c.contact_id, c.display_name || c.phone_e164) +
       '<div class="body">' +
         '<div class="r1"><span class="nm">' + esc(convName(c)) + '</span>' +
         (c.waiting_since
           ? '<span class="wt" data-since="' + esc(c.waiting_since) + '" title="' +
             L('Клієнт чекає на відповідь') + '"></span>'
+          : answered
+          ? '<span class="tm ok" title="' + esc(fmtTime(c.last_message_at)) + '">' +
+            L('відповіли') + '</span>'
           : '<span class="tm">' + esc(fmtTime(c.last_message_at)) + '</span>') + '</div>' +
-        '<div class="r2"><span class="pv">' + esc(c.preview || '') + '</span>' +
+        '<div class="r2"><span class="pv">' +
+          (c.last_direction === 'out' ? '<i>' + L('Ви:') + ' </i>' : '') +
+          esc(c.preview || '') + '</span>' +
           (c.waiting_since ? '' : mark(c)) + '</div>' +
         marks +
       '</div></div>';
@@ -2854,6 +3385,7 @@ function renderHead(){
   el('thead').innerHTML =
     L('<button class="ghost mini back" id="aBack" title="До списку чатів">← Чати</button>') +
     '<div class="who" id="aCard">' +
+      chAvatar(c.channel_type, c.contact_id, c.display_name || c.phone_e164) +
       '<div style="min-width:0"><div class="nm">' + esc(c.display_name || L('Без імені')) + '</div>' +
       '<div class="sub">' + chMark(c.channel_type) +
         '<span>' + esc(CH[c.channel_type] || c.channel_type) + '</span>' +
@@ -3278,8 +3810,8 @@ function loadThread(){
       return day + '<div class="mwrap ' + (isOut ? 'out' : 'in') + (tail ? ' tail' : '') +
         '" data-mid="' + m.id +
         '" data-ext="' + esc(m.external_id || '') + '" data-text="' + esc((c.text || '').slice(0,120)) + '">' +
-        '<div class="' + cls + '">' + body +
-          '<div class="meta">' + esc(meta) + '</div></div>' +
+        '<div class="' + cls + '">' + body + '</div>' +
+        '<div class="meta">' + esc(meta) + '</div>' +
         (rx ? '<div class="rx">' + rx + '</div>' : '') +
         '<div class="mtools">' +
           '<button data-reply="' + m.id + L('">Відповісти</button>') +
@@ -3591,7 +4123,7 @@ function renderComposer(force){
     (!noteMode && (AI.ready || quick)
       ? '<div class="cchips">' +
         (AI.ready ? L('<button class="cchip ai" id="ai">') + icon('spark') +
-          L('<span>Запропонувати відповідь</span></button>') : '') + quick + '</div>'
+          '<span>' + L('Чернетка ШІ') + '</span></button>' : '') + quick + '</div>'
       : '') +
     '<input type="file" id="file" style="display:none">' +
     (noteMode
@@ -3607,9 +4139,11 @@ function renderComposer(force){
     /* Заметка для команды. Своя ручка на сервере и своя кнопка здесь:
        одно поле с переключателем «кому» — это ровно та ошибка, после
        которой «клієнт бреше» уезжает клиенту. */
-    '<button class="cnote' + (noteMode ? ' on' : '') + '" id="noteBtn">' + icon('pen') +
-      (noteMode ? L('<span>Пишемо нотатку</span>') : L('<span>Нотатка для команди</span>')) +
-    '</button>' +
+    '<div class="cmode" role="group">' +
+      '<button id="modeReply"' + (noteMode ? '' : ' class="on"') + '>' + L('Відповідь') + '</button>' +
+      '<button id="noteBtn"' + (noteMode ? ' class="on"' : '') + ' title="' +
+        L('Нотатка для команди. Клієнт її не побачить') + '">' + L('Нотатка') + '</button>' +
+    '</div>' +
     '<span class="grow"></span>' +
     (narrow() ? '' : (noteMode
       ? L('<span class="chint">Enter — зберегти</span>')
@@ -3689,7 +4223,8 @@ function renderComposer(force){
   if (el('emo')) el('emo').onclick = toggleEmoji;
   if (el('tpl')) el('tpl').onclick = toggleTemplates;
   if (el('ai')) el('ai').onclick = aiDraft;
-  el('noteBtn').onclick = function(){ noteMode = !noteMode; renderComposer(true) };
+  el('noteBtn').onclick = function(){ if (!noteMode){ noteMode = true; renderComposer(true) } };
+  el('modeReply').onclick = function(){ if (noteMode){ noteMode = false; renderComposer(true) } };
   Array.prototype.forEach.call(box.querySelectorAll('[data-qr]'), function(b){
     b.onclick = function(){
       var q = QR.filter(function(x){ return x.id === b.dataset.qr })[0];
@@ -4410,8 +4945,7 @@ function renderCard(){
 
   el('card').innerHTML =
     '<div class="chead">' +
-      '<div class="av" data-av="' + ct.id + '" style="' +
-        avStyle(ct.display_name || ct.id) + '">' + esc(initials(ct.display_name)) + '</div>' +
+      chAvatar(c && c.channel_type, ct.id, ct.display_name, 'lg') +
       '<div class="cnm">' + esc(ct.display_name || L('Без імені')) + '</div>' +
       L('<div class="csub">клієнт з ') + esc(fmtDate(ct.created_at)) + '</div>' +
     '</div>' +
@@ -4579,6 +5113,16 @@ function renderCard(){
         busy(el('cCoSave'), false);
       });
   };
+
+  /* Имена разделам. Разметка разделов лежит внутри переводимых строк,
+     и класс туда не добавить, не сломав ключ перевода; а оформлены
+     разделы по-разному: контакт — серая плитка, заметки — жёлтая,
+     остальное — просто подпись и содержимое. */
+  [['cNm', 'c-contact'], ['cNote', 'c-notes'], ['cTags', 'c-tags']].forEach(function(x){
+    var n = el(x[0]);
+    n = n && n.closest('.sec');
+    if (n) n.classList.add(x[1]);
+  });
 
   el('cSave').onclick = function(){
     busy(el('cSave'), true);
@@ -5634,6 +6178,37 @@ var SC = null;
 var SCENARIOS = [];
 
 /** Короткая сводка цепочки для карточки в списке. */
+/* Слово по числу: 1 блок, 2 блоки, 5 блоків. */
+function plural(n, one, few, many){
+  var a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return many;
+  if (b === 1) return one;
+  if (b > 1 && b < 5) return few;
+  return many;
+}
+
+/* Шаги сценария блоками: что делает шаг и с чем. */
+function stepBlocks(steps){
+  return (steps || []).map(function(st){
+    var name = st.kind === 'message' ? L('Відповісти')
+      : st.kind === 'ask' ? L('Запитати')
+      : st.kind === 'delay' ? L('Почекати')
+      : st.kind === 'condition' ? L('Якщо')
+      : st.kind === 'tag' ? L('Мітка')
+      : st.kind === 'handoff' ? L('Передати')
+      : st.kind === 'close' ? L('Закрити') : st.kind;
+    var text = st.kind === 'message' || st.kind === 'ask' ? (st.text || '')
+      : st.kind === 'delay'
+        ? (st.seconds >= 3600 ? Math.round(st.seconds / 3600) + L(' год')
+          : st.seconds >= 60 ? Math.round(st.seconds / 60) + L(' хв') : st.seconds + L(' с'))
+      : st.kind === 'condition' ? (st.contains || []).join(', ')
+      : st.kind === 'tag' ? (st.tag || '')
+      : st.kind === 'handoff' ? (st.note || L('Вільному операторові'))
+      : L('Діалог закривається');
+    return '<div class="fl"><small>' + esc(name) + '</small>' + esc(text) + '</div>';
+  }).join('');
+}
+
 function stepsSummary(steps){
   return (steps || []).map(function(st){
     var k = KINDS[st.kind] || { i:'•', t:st.kind };
@@ -5700,29 +6275,32 @@ function renderBots(){
       pauseRow() +
 
       (SCENARIOS.length
-        ? '<div class="grid">' + SCENARIOS.map(function(sc){
+        ? '<div class="sclist">' + SCENARIOS.map(function(sc){
             var tr = TRIG[sc.trigger_type] || { t:sc.trigger_type };
             var kw = (sc.keywords || []).join(', ');
-            return '<div class="card sc' + (sc.is_active ? '' : ' off') + '">' +
+            var blocks = (sc.steps || []).length + 1;
+            return '<div class="sc' + (sc.is_active ? '' : ' off') + '">' +
               '<div class="sc-h">' +
-                '<div style="min-width:0">' +
-                  '<div class="h4">' + esc(sc.name) + '</div>' +
-                  '<div class="s">' + esc(tr.t) + (kw ? ': ' + esc(kw) : '') +
-                    ' · ' + esc(sc.channel_name || L('всі канали')) + '</div>' +
-                '</div>' +
-                '<span class="pill ' + (sc.is_active ? 'good' : '') + '">' +
-                  (sc.is_active ? L('працює') : L('вимкнений')) + '</span>' +
+                '<b>' + esc(sc.name) + '</b>' +
+                '<span class="s">' + blocks + ' ' + plural(blocks, L('блок'), L('блоки'), L('блоків')) + '</span>' +
+                '<input type="checkbox" class="sw" role="switch" data-sctog="' + sc.id + '" data-on="' +
+                  (sc.is_active ? 'false' : 'true') + '"' + (sc.is_active ? ' checked' : '') +
+                  ' aria-label="' + (sc.is_active ? L('Вимкнути') : L('Увімкнути')) + '">' +
               '</div>' +
-              '<div class="sc-steps">' + stepsSummary(sc.steps) + '</div>' +
+              /* Сценарий показан тем, чем он является: цепочкой блоков.
+                 Первый блок — когда он срабатывает, дальше шаги по
+                 порядку своими словами, а не значками. */
+              '<div class="sc-flow">' +
+                '<div class="fl"><small>' + L('Коли') + '</small>' + esc(tr.t) +
+                  (kw ? ': ' + esc(kw) : '') + ' · ' + esc(sc.channel_name || L('всі канали')) + '</div>' +
+                stepBlocks(sc.steps) +
+              '</div>' +
               '<div class="sc-f">' +
                 L('<span class="dim">запусків ') + esc(sc.runs_started) +
                   L(' · дійшли до кінця ') + esc(sc.runs_finished) +
                   (Number(sc.live) ? L(' · зараз триває ') + esc(sc.live) : '') + '</span>' +
                 '<span class="row" style="gap:6px">' +
                   '<button class="ghost mini" data-scedit="' + sc.id + L('">Змінити</button>') +
-                  '<button class="ghost mini" data-sctog="' + sc.id + '" data-on="' +
-                    (sc.is_active ? 'false' : 'true') + '">' +
-                    (sc.is_active ? L('Вимкнути') : L('Увімкнути')) + '</button>' +
                   '<button class="ghost mini" data-scdel="' + sc.id + L('">Видалити</button>') +
                 '</span>' +
               '</div></div>';
@@ -7305,6 +7883,17 @@ function chBadge(type){
     esc(CH[type] || type || '') + '">' + chIcon(type) + '</span>';
 }
 
+/* Аватар клиента. Кружок красится цветом сети, из которой человек
+   пишет, а значок сети стоит в углу белой точкой: по списку сразу
+   видно, где Instagram, а где Viber, не читая подписей. Цвет задаёт
+   стиль по data-ch, поэтому у фото он просто остаётся под картинкой. */
+function chAvatar(type, contactId, name, size){
+  return '<div class="avwrap' + (size ? ' ' + size : '') + '" data-ch="' + esc(type || 'custom') + '">' +
+    '<div class="av"' + (contactId ? ' data-av="' + esc(contactId) + '"' : '') + '>' +
+      esc(initials(name)) + '</div>' +
+    chBadge(type) + '</div>';
+}
+
 /* Тот же значок для строки подписи: там он стоит рядом с названием
    сети и работает как точка цвета, а не как метка на аватарке. */
 function chMark(type){
@@ -7359,20 +7948,30 @@ function tabChannels(){
     var tiles = CHANNELS.map(function(c){
       var on = c.status === 'active';
       var bad = c.status === 'degraded' || !!c.last_error;
-      var word = bad ? errLabel(c.last_error) || L('потрібно перепідключити')
+      var word = bad ? (c.last_error ? errLabel(c.last_error) : '') || L('Потрібно перепідключити')
         : on ? L('Працює') : L('Вимкнено');
       var talks = Number(c.conversations || 0);
-      return '<div class="chcard">' +
+      /* Вторая строка — факт, а не состояние подключения: когда в
+         канале последний раз что-то происходило. Канал может числиться
+         рабочим и молчать неделю, и узнать об этом надо здесь. */
+      var fact = !on && !bad ? L('повідомлення не надходять')
+        : c.last_activity_at ? L('активність ') + agoText(c.last_activity_at)
+        : L('повідомлень ще не було');
+      return '<div class="chcard' + (bad ? ' bd' : on ? '' : ' off') + '"' +
+        (talks ? ' title="' + talks + L(' діал.') + '"' : '') + '>' +
         '<div class="top"><div class="chico ' + esc(c.type) + '">' + chIcon(c.type) + '</div>' +
         '<div style="flex:1 1 0;min-width:0"><div class="nm">' + esc(c.display_name) + '</div>' +
         '<div class="sub">' + esc(chSub(c)) + '</div></div>' +
         '<input type="checkbox" class="sw" role="switch" data-toggle="' + c.id + '" data-to="' +
           (on ? 'disconnected' : 'active') + '"' + (on ? ' checked' : '') +
           ' aria-label="' + (on ? L('Вимкнути канал') : L('Увімкнути канал')) + '"></div>' +
-        '<div class="foot"><span class="st ' + (bad ? 'bad' : on ? 'ok' : '') + '">' +
-          '<span class="d"></span>' + esc(word) +
-          (talks ? ' · ' + talks + L(' діал.') : '') + '</span>' +
-        '<button class="go" data-open2="' + c.id + L('">Налаштувати</button></div></div>');
+        '<div class="foot"><span class="d' + (bad ? ' bad' : on ? ' ok' : '') + '"></span>' +
+          '<div class="g"><b>' + esc(word) + '</b><span>' + esc(fact) + '</span></div>' +
+        /* На здоровом канале настройка — тихая шестерёнка: кнопка со
+           словом нужна там, где от человека ждут действия. */
+        '<button class="go' + (bad ? '' : ' ic') + '" data-open2="' + c.id + '" title="' +
+          L('Налаштувати') + '" aria-label="' + L('Налаштувати') + '">' +
+          (bad ? L('Налаштувати') : icon('gear')) + '</button></div></div>';
     }).join('');
 
     /* Сводка. Отвечает на вопрос, ради которого сюда заходят: всё ли
@@ -8408,12 +9007,17 @@ function crmCard(opts){
 
 /** Плитка витрины: знак, имя, состояние. Нажимается вся, не только знак. */
 function crmTile(o){
-  return '<div class="card tile" tabindex="0" role="button" data-crm="' + o.kind + '">' +
-    '<div class="chico ' + o.icon + '">' + o.mark + '</div>' +
-    '<div class="tile-n">' + esc(o.title) + '</div>' +
-    '<div class="tile-s">' + esc(o.sub) + '</div>' +
-    '<div class="tile-st' + (o.st.on ? ' on' : (o.st.warn ? ' warn' : '')) + '">' +
-    esc(o.st.text) + '</div></div>';
+  /* Та же плитка, что у канала: знак, имя и состояние сверху, белый
+     блок с тем, что связка даёт, и действием — снизу. Плитка целиком
+     остаётся кнопкой; «Підключити» в ней — подсказка, куда нажать. */
+  return '<div class="chcard crm' + (o.st.warn ? ' bd' : '') + '" tabindex="0" role="button" data-crm="' + o.kind + '">' +
+    '<div class="top"><div class="chico ' + o.icon + '">' + o.mark + '</div>' +
+    '<div style="flex:1 1 0;min-width:0"><div class="nm">' + esc(o.title) + '</div>' +
+    '<div class="sub">' + esc(o.st.text) + '</div></div></div>' +
+    '<div class="foot"><span class="d' + (o.st.on ? ' ok' : (o.st.warn ? ' bad' : '')) + '"></span>' +
+    '<div class="g"><b>' + esc(o.sub) + '</b></div>' +
+    '<span class="go' + (o.st.on ? ' ic' : ' solid') + '">' +
+      (o.st.on ? icon('gear') : L('Підключити')) + '</span></div></div>';
 }
 
 /*
@@ -10597,26 +11201,30 @@ function tabReports(){
 
     /* Отбор стоит в шапке, рядом с названием: он относится ко всему
        отчёту сразу, а не к той вкладке, под которой лежал. */
-    var bar = '<div class="rpbar">' +
-      '<div class="rpseg" role="group">' +
+    /* В шапке справа только период: это первое, что меняют. Отбор по
+       каналам и людям и выгрузка стоят строкой ниже, рядом с
+       вкладками, — они уточняют уже выбранный отчёт. */
+    var bar = '<div class="rpseg" role="group">' +
       [[7, L('7 днів')], [30, L('30 днів')], [90, L('90 днів')]].map(function(x){
         return '<button' + (RP.days === x[0] ? ' class="on"' : '') +
           ' data-days="' + x[0] + '">' + esc(x[1]) + '</button>';
-      }).join('') + '</div>' +
-      '<button class="fbtn" id="rpCh" style="flex:0 0 170px"></button>' +
-      '<button class="fbtn" id="rpUs" style="flex:0 0 170px"></button>' +
+      }).join('') + '</div>';
+    var filt = '<div class="rpbar">' +
+      '<button class="fbtn" id="rpCh"></button>' +
+      '<button class="fbtn" id="rpUs"></button>' +
       L('<button class="ghost mini" id="rpCsv">CSV</button>') +
       '</div>';
 
     pageBox().innerHTML = '<div class="pg wide">' +
-      pageHead(L('Звіти'), L('Рахуються за стрічкою подій: те, що сталося, а не те, як воно виглядає зараз. ') +
-        L('Час відповіді — у робочих годинах компанії.'), bar) +
+      pageHead(L('Звіти'), rpSummary(d, t) ||
+        (L('Рахуються за стрічкою подій: те, що сталося, а не те, як воно виглядає зараз. ') +
+        L('Час відповіді — у робочих годинах компанії.')), bar) +
 
-      '<div class="tabs rptabs">' +
+      '<div class="rprow"><div class="tabs rptabs">' +
       RP_TABS.map(function(x){
         return '<button class="tab' + (RP.tab === x[0] ? ' on' : '') +
           '" data-rtab="' + x[0] + '">' + esc(L(x[1])) + '</button>';
-      }).join('') + '</div>' +
+      }).join('') + '</div>' + filt + '</div>' +
 
       (RP.tab === 'overview' ? rpOverview(d, t)
         : RP.tab === 'when' ? rpWhen(d)
@@ -10866,42 +11474,14 @@ function rpOverview(d, t){
   var f = d.faces || {};
   var top = d.topContacts || [];
 
-  return '<div class="nums">' +
-    numD(t.conversations, L('нових діалогів'), t.conversations, p.conversations) +
+  return rpBento(d, t) +
+
+    '<div class="nums rp-more">' +
     numD(t.messagesIn, L('вхідних'), t.messagesIn, p.messagesIn) +
     numD(t.messagesOut, L('вихідних'), t.messagesOut, p.messagesOut) +
     num(t.conversations ? (msgs / t.conversations).toFixed(1) : '—', L('повідомлень на діалог')) +
-    '</div>' +
-    L('<div class="hint">Відсоток — проти такого ж періоду перед цим: тиждень проти тижня, ') +
-    L('три дні проти трьох днів.</div>') +
-
-    L('<div class="pg-sec"><h3>Люди</h3><div class="card">') +
-    '<div class="nums">' +
-    num(f.total, L('писали за період')) +
-    num(f.fresh, L('нових')) +
-    num(f.known, L('уже зверталися')) +
     num(pct(f.fresh, f.total), L('частка нових')) +
     '</div>' +
-    L('<div class="hint">Новим вважається той, чию картку завели всередині періоду. ') +
-    L('Сто двадцять звернень — це можуть бути сто двадцять перших розмов, ') +
-    L('а можуть бути двадцять людей, які написали по шість разів: для рішень це різні тижні.</div>') +
-    '</div></div>' +
-
-    (top.length
-      ? L('<div class="pg-sec"><h3>Хто займає найбільше часу</h3><div class="card">') +
-        '<div class="mtxwrap"><table class="mtx"><thead><tr>' +
-        L('<th>Клієнт</th><th>Вхідних</th><th>Відповідей</th><th>Діалогів</th>') +
-        '</tr></thead><tbody>' +
-        top.map(function(c){
-          return '<tr><td>' + esc(c.name || L('Без імені')) + '</td>' +
-            '<td>' + c.messagesIn + '</td><td>' + c.replies + '</td>' +
-            '<td>' + c.conversations + '</td></tr>';
-        }).join('') +
-        '</tbody></table></div>' +
-        L('<div class="hint">Питання «чому зміна не встигає» майже ніколи не про зміну. ') +
-        L('Частіше це троє клієнтів, кожен з яких пише по тридцять разів.</div>') +
-        '</div></div>'
-      : '') +
 
     L('<div class="pg-sec"><h3>Час першої відповіді</h3><div class="card">') +
     '<div class="nums">' +
@@ -10941,6 +11521,144 @@ function rpOverview(d, t){
         L('і це видно раніше, ніж за скаргами.</div>') +
         '</div></div>'
       : '');
+}
+
+/* Отчёт одной фразой — под заголовком, как на макете: сколько
+   обращений за период, больше или меньше прошлого и какой день был
+   самым тяжёлым. Пока обращений нет, фразы нет: вернётся пустая
+   строка, и под заголовком останется пояснение, как отчёт считается. */
+function rpSummary(d, t){
+  var n = Number(t.conversations || 0);
+  if (!n) return '';
+  var prev = Number((d.prev || {}).conversations || 0);
+  var s = L('За ') + RP.days + ' ' + plural(RP.days, L('день'), L('дні'), L('днів')) + ' — ' + n + ' ' +
+    plural(n, L('звернення'), L('звернення'), L('звернень'));
+  if (prev > 0 && prev !== n){
+    var diff = Math.round((n - prev) / prev * 100);
+    if (diff) s += L(', на ') + Math.abs(diff) + (diff > 0 ? L('% більше') : L('% менше')) +
+      L(', ніж за попередній період');
+  }
+  s += '.';
+  var days = d.byDay || [], peak = null;
+  days.forEach(function(x){ if (x.conversations > 0 && (!peak || x.conversations > peak.conversations)) peak = x });
+  if (peak && days.length > 1){
+    s += ' ' + L('Найважчий день — ') +
+      new Date(peak.day).toLocaleDateString(locale(), { weekday:'long', day:'numeric', month:'long' }) + '.';
+  }
+  return esc(s);
+}
+
+/* Насколько число выросло или упало против прошлого периода. Рост с
+   нуля не считаем: «+∞%» — не сведение. */
+function rpDelta(now, before, lowerIsBetter){
+  var a = Number(now || 0), b = Number(before || 0);
+  if (!(b > 0) || a === b) return '';
+  var diff = Math.round(((a - b) / b) * 100);
+  if (!diff) return '';
+  var up = diff > 0, good = lowerIsBetter ? !up : up;
+  return '<span class="dl ' + (good ? 'up' : 'dn') + '">' + (up ? '+' : '') + diff + '% ' +
+    (RP.days === 7 ? L('до минулого тижня') : RP.days === 30 ? L('до минулого місяця')
+      : L('до минулого періоду')) + '</span>';
+}
+
+/**
+ * Верх обзора — то, ради чего в отчёт заходят: сколько обращений,
+ * как быстро отвечаем, сколько ждут прямо сейчас и держим ли обещание.
+ * Под ними четыре панели: дни, каналы, самые «дорогие» клиенты и
+ * сколько среди написавших новых. Подробные таблицы идут ниже.
+ */
+function rpBento(d, t){
+  var p = d.prev || {}, f = d.faces || {}, sla = d.sla || {};
+  var days = d.byDay || [];
+  var chans = (d.byChannel || []).slice().sort(function(a, b){
+    return b.messagesIn - a.messagesIn }).slice(0, 6);
+  var top = (d.topContacts || []).slice(0, 5);
+  var judged = (t.replyInTime || 0) + (t.replyLate || 0);
+  var promised = !!(sla.firstReplyMinutes && judged);
+  var share = promised ? Math.round(t.replyInTime / judged * 100)
+    : t.conversations ? Math.round((t.repliedConversations || 0) / t.conversations * 100) : null;
+  if (share != null) share = Math.max(0, Math.min(100, share));
+  var waiting = Number(COUNTS.waiting || 0);
+
+  /* Больше месяца столбиками по дню не читается: складываем в недели. */
+  var bars = days.map(function(x){ return { day:x.day, n:x.conversations } });
+  var weekly = bars.length > 31;
+  if (weekly){
+    var packed = [];
+    bars.forEach(function(x, i){
+      if (i % 7 === 0) packed.push({ day:x.day, n:0 });
+      packed[packed.length - 1].n += x.n;
+    });
+    bars = packed;
+  }
+  var maxBar = Math.max.apply(null, [1].concat(bars.map(function(x){ return x.n })));
+  var peak = -1;
+  bars.forEach(function(x, i){ if (x.n > 0 && (peak < 0 || x.n > bars[peak].n)) peak = i });
+  var barLabel = function(x){
+    var dt = new Date(x.day);
+    return bars.length <= 8 && !weekly
+      ? dt.toLocaleDateString(locale(), { weekday:'short' })
+      : dt.toLocaleDateString(locale(), { day:'numeric', month: weekly ? 'numeric' : undefined });
+  };
+  var maxCh = Math.max.apply(null, [1].concat(chans.map(function(c){ return c.messagesIn })));
+  var none = '<div class="hint">' + L('За цей період подій не було.') + '</div>';
+
+  return '<div class="kpis">' +
+    '<div class="kpi"><span>' + L('Звернень') + '</span><b>' + esc(t.conversations || 0) + '</b>' +
+      rpDelta(t.conversations, p.conversations) + '</div>' +
+    '<div class="kpi"><span>' + L('Перша відповідь, медіана') + '</span><b>' + esc(dur(t.medianWait)) + '</b>' +
+      rpDelta(t.medianWait, p.medianWait, true) + '</div>' +
+    '<div class="kpi"><span>' + L('Чекають просто зараз') + '</span><b>' + waiting + '</b>' +
+      (waiting ? '<span class="dl fl">' + L('у черзі відкритих') + '</span>' : '') + '</div>' +
+    (share == null ? '' :
+      '<div class="kpi solid"><div class="ringw"><svg viewBox="0 0 100 100" aria-hidden="true">' +
+        '<defs><linearGradient id="rpG" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" style="stop-color:var(--brand1)"/><stop offset="1" style="stop-color:var(--brand2)"/>' +
+        '</linearGradient></defs>' +
+        '<circle class="bg" cx="50" cy="50" r="42"/>' +
+        '<circle class="fg" cx="50" cy="50" r="42" style="stroke-dashoffset:' +
+          Math.round(264 - 264 * share / 100) + '"/></svg><b>' + share + '%</b></div>' +
+        '<div class="ringt"><span>' + (promised ? L('відповіли вчасно') : L('отримали відповідь')) + '</span>' +
+        (promised ? '<em>' + L('обіцянка: ') + esc(dur(sla.firstReplyMinutes * 60)) + '</em>' : '') +
+        '</div></div>') +
+    '</div>' +
+
+    '<div class="bento">' +
+    '<div class="card"><h3>' + (weekly ? L('Звернення по тижнях') : L('Звернення по днях')) + '</h3>' +
+      (bars.length
+        ? '<div class="chart">' + bars.map(function(x, i){
+            return '<div' + (i === peak ? ' class="on"' : '') + '><em>' + x.n + '</em>' +
+              '<i style="height:' + Math.max(4, Math.round(x.n / maxBar * 100)) + '%"></i>' +
+              '<span>' + esc(barLabel(x)) + '</span></div>';
+          }).join('') + '</div>'
+        : none) + '</div>' +
+
+    '<div class="card"><h3>' + L('Канали') + '</h3>' +
+      (chans.length
+        ? chans.map(function(c){
+            return '<div class="hb" data-ch="' + esc(c.type || 'custom') + '"><span>' +
+              esc(c.name || CH[c.type] || c.type) + '</span><u><i style="width:' +
+              Math.max(2, Math.round(c.messagesIn / maxCh * 100)) + '%"></i></u><em>' +
+              c.messagesIn + '</em></div>';
+          }).join('')
+        : none) + '</div>' +
+
+    '<div class="card"><h3>' + L('Хто займає найбільше часу') + '</h3>' +
+      (top.length
+        ? top.map(function(c){
+            return '<div class="tbr"><span class="tav" style="' + avStyle(c.name || c.id) + '">' +
+              esc(initials(c.name)) + '</span><span class="tn">' + esc(c.name || L('Без імені')) +
+              '</span><b>' + c.messagesIn + ' ' +
+              plural(c.messagesIn, L('повідомлення'), L('повідомлення'), L('повідомлень')) + '</b></div>';
+          }).join('')
+        : none) + '</div>' +
+
+    '<div class="card"><h3>' + L('Люди') + '</h3>' +
+      '<div class="hint">' + L('Нові і ті, хто повернувся') + '</div>' +
+      '<div class="split"><i style="width:' + (f.total ? Math.round(f.fresh / f.total * 100) : 0) + '%"></i></div>' +
+      '<div class="kv3"><span>' + L('Нових') + '</span><b>' + esc(f.fresh || 0) + '</b>' +
+      '<span>' + L('Повернулись') + '</span><b>' + esc(f.known || 0) + '</b></div></div>' +
+    '</div>';
 }
 
 function rpChannels(d){
@@ -11486,7 +12204,7 @@ function tabReplies(){
   api('/quick-replies').then(function(d){
     QR = d.quickReplies || [];
     QRF = d.folders || [];
-    pageBox().innerHTML = '<div class="pg">' +
+    pageBox().innerHTML = '<div class="pg qr-pg">' +
       pageHead(L('Шаблони відповідей'), L('Заготовки, які оператор вставляє в листування командою ') +
         L('<b>/імʼя</b>. До шаблону можна додати до трьох файлів — прайс, схему проїзду, інструкцію.')) +
       L('<div class="card"><h3>Новий шаблон</h3>') +
@@ -11722,6 +12440,7 @@ var ICONS = {
   chat:'<path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-3.9-.9L3 21l1.9-4.6a8.4 8.4 0 0 1-.9-3.9 8.4 8.4 0 0 1 8.4-8.4h.6a8.4 8.4 0 0 1 8 8z"/>',
   bot:'<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M8 4h8M9 14h.01M15 14h.01"/>',
   filter:'<path d="M3 6h18M6 12h12M10 18h4"/>',
+  queue:'<path d="M4 6h9M4 12h6M4 18h3M17 5v14M13.5 15.5 17 19l3.5-3.5"/>',
   // Три ровные черты — не то же, что «фильтр»: у того они сходятся.
   menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
   /* Три точки в ряд: «здесь есть ещё», общее место любого интерфейса.
@@ -13984,6 +14703,15 @@ el('fQ').oninput = function(){
 };
 
 el('cardBtn').onclick = function(){ el('app').classList.toggle('no-card') };
+el('qToggle').onclick = function(){
+  QUEUE = !QUEUE;
+  try { localStorage.setItem('rz.queue', QUEUE ? '1' : '0') } catch(e){}
+  paintQueue();
+  toast(L(QUEUE ? 'Черга: спершу ті, хто чекає найдовше' : 'Стрічка: спершу найсвіжіші'));
+  lastList = null;
+  refresh();
+};
+paintQueue();
 el('out').onclick = logout;
 el('themeTitle').onclick = function(){ themeCycle(); paintThemeBtn() };
 

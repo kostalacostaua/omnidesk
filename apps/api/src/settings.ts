@@ -1788,7 +1788,12 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
         // возвращает пустой список.
         `SELECT c.id, c.type, c.display_name, c.external_id, c.status,
                 c.meta, c.last_error, c.created_at,
-                (SELECT count(*) FROM conversations v WHERE v.channel_id = c.id) AS conversations
+                (SELECT count(*) FROM conversations v WHERE v.channel_id = c.id) AS conversations,
+                -- Когда в канале последний раз что-то происходило. Плитка
+                -- канала показывает факт, а не только «подключён»: канал
+                -- может числиться рабочим и молчать неделю.
+                (SELECT max(v.last_message_at) FROM conversations v
+                  WHERE v.channel_id = c.id) AS last_activity_at
            FROM channels c
           WHERE ${channelListScope('$1')}
           ORDER BY c.created_at DESC`,

@@ -23,7 +23,7 @@ describe('сервер', () => {
   });
 
   it('в открытых ставит первым того, кто ждёт дольше всех', () => {
-    expect(inbox).toContain("const queue = q.status === 'open' && !(q.q && q.q.trim())");
+    expect(inbox).toContain("const queue = q.status === 'open' && !(q.q && q.q.trim()) && q.order !== 'recent'");
     expect(inbox).toContain("queue ? 'waiting_since ASC NULLS LAST, ' : ''");
   });
 
@@ -46,13 +46,18 @@ describe('список', () => {
   });
 
   it('группы есть только в очереди, не в закрытых и не в поиске', () => {
-    expect(script).toContain("var queue = !F.q && F.status === 'open'");
+    expect(script).toContain("var queue = QUEUE && !F.q && F.status === 'open'");
     expect(script).toContain('if (queue && nWait){');
   });
 
   it('таймер горит, когда ждут дольше обещанного', () => {
     expect(script).toContain('return ms > (PROMISE > 0 ? PROMISE * 60000 : WAIT_FROM)');
     expect(script).toContain('waitTimer = setInterval(tickWaits, 1000)');
+  });
+
+  it('очередь выключается: лента по свежести и без групп', () => {
+    expect(script).toContain("if (!QUEUE) p.push('order=recent')");
+    expect(script).toContain("localStorage.setItem('rz.queue', QUEUE ? '1' : '0')");
   });
 
   it('подписи переведены', () => {

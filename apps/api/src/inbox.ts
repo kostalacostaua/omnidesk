@@ -74,6 +74,8 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
       tag?: string;
       q?: string;
       limit?: string;
+      /** recent — лента по свежести вместо очереди. */
+      order?: string;
     };
   }>('/conversations', async (req, reply) => {
     const auth = requireAuth(req);
@@ -179,7 +181,7 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
      * В закрытых и в поиске порядок прежний, по свежести: там ищут
      * разговор, а не решают, кому отвечать.
      */
-    const queue = q.status === 'open' && !(q.q && q.q.trim());
+    const queue = q.status === 'open' && !(q.q && q.q.trim()) && q.order !== 'recent';
 
     const rows = await withTenant(pool, auth.tenantId, async (db) => {
       const { rows } = await db.query(
@@ -198,6 +200,11 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
                 (SELECT m.content->>'text' FROM messages m
                   WHERE m.conversation_id = c.id AND m.kind = 'message'
                   ORDER BY m.sent_at DESC LIMIT 1) AS preview,
+                -- Кто сказал последним: по нему список пишет «Ви:» перед
+                -- превью и ставит «відповіли» вместо времени.
+                (SELECT m.direction FROM messages m
+                  WHERE m.conversation_id = c.id AND m.kind = 'message'
+                  ORDER BY m.sent_at DESC LIMIT 1) AS last_direction,
                 -- С какого момента клиент ждёт: первое его сообщение
                 -- после нашего последнего ответа. Пусто — последнее
                 -- слово за нами или разговор закрыт. Считается по тому,
