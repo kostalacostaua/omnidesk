@@ -1100,7 +1100,9 @@ const sendUi = async (_req: unknown, reply: FastifyReply) =>
 registerLanding(app, {
   pool,
   mailer: createMailer(process.env, (line) => app.log.info(line)),
-  notifyTo: process.env['LEADS_TO'] ?? process.env['CONTACT_EMAIL'] ?? 'slastin.kv@gmail.com',
+  // Запасной адрес — общий ящик поддержки, тот же, что и у остальных
+  // страниц. Личный адрес в коде не живёт: он задаётся переменной LEADS_TO.
+  notifyTo: process.env['LEADS_TO'] ?? process.env['CONTACT_EMAIL'] ?? 'support@rozmovio.com',
   webchatKey: process.env['WEBCHAT_SITE_KEY'] ?? '',
   log: (level, msg, extra) => app.log[level](extra ?? {}, msg),
   // Письмо о заявке уходило и раньше. Оповещение — это то же самое,
