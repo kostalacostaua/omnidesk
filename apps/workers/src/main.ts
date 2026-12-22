@@ -99,6 +99,13 @@ import {
   type HookAuth,
   type HookEvent,
   type WebhookJob,
+  extractWaCalls,
+  patchWaCall,
+  readWaCall,
+  waCallResult,
+  WA_CALL_ENDED_TTL,
+  type WaCallEvent,
+  type WaCallState,
 } from '@omnidesk/core';
 import {
   fetchMail,
@@ -1088,7 +1095,227 @@ async function handleInbound(job: InboundJob): Promise<void> {
         if (sent) log('info', 'Бот ответил', { conversationId, replies: sent });
       }
     }
+
+    // Звонки приходят тем же вебхуком, но своим полем: сообщений в
+    // такой пачке нет, и цикл выше для неё пуст.
+    for (const ev of extractWaCalls(payload)) {
+      try {
+        await handleWaCall(channel, ev);
+      } catch (err) {
+        log('warn', 'Событие звонка WhatsApp не обработано', {
+          channelId: channel.id, callId: ev.callId, kind: ev.kind,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   }
+}
+
+/**
+ * Контакт и диалог для звонка.
+ *
+ * Клиент может позвонить, ни разу не написав: кнопка звонка стоит у
+ * него в профиле компании. Тогда диалога ещё нет, а оператору нужно
+ * где-то увидеть, кто звонит, и куда-то записать, что звонок был.
+ * Заводим то же, что завело бы первое сообщение, — но без сообщения.
+ *
+ * Окно ответа не трогаем. Открывает ли звонок суточное окно для
+ * переписки, в документации Meta не сказано, и обещать оператору
+ * «можно писать» на догадке нельзя: у нового диалога окно закрыто,
+ * у существующего остаётся каким было.
+ */
+async function ensureCallConversation(
+  tenantId: string,
+  channelId: string,
+  peer: string,
+  name: string | undefined,
+  at: Date,
+): Promise<{ conversationId: string; contactId: string }> {
+  return withTenant(pool, tenantId, async (db) => {
+    const { rows: known } = await db.query<{ contact_id: string }>(
+      `SELECT contact_id FROM contact_identities
+        WHERE tenant_id = $1 AND channel_type = 'whatsapp' AND external_id = $2
+        LIMIT 1`,
+      [tenantId, peer],
+    );
+    let contactId = known[0]?.contact_id;
+
+    if (!contactId) {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO contacts (tenant_id, display_name, phone_e164)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [tenantId, name ?? null, '+' + peer],
+      );
+      const { rows: linked } = await db.query<{ contact_id: string }>(
+        `INSERT INTO contact_identities (tenant_id, contact_id, channel_type, external_id, raw_profile)
+         VALUES ($1, $2, 'whatsapp', $3, $4)
+         ON CONFLICT (tenant_id, channel_type, external_id) DO UPDATE
+           SET raw_profile = contact_identities.raw_profile
+         RETURNING contact_id`,
+        [tenantId, rows[0]!.id, peer, JSON.stringify({ name, phone: '+' + peer })],
+      );
+      contactId = linked[0]!.contact_id;
+    }
+
+    const { rows: conv } = await db.query<{ id: string }>(
+      `INSERT INTO conversations
+         (tenant_id, channel_id, contact_id, status,
+          window_expires_at, window_type, last_message_at, unread_count)
+       VALUES ($1, $2, $3, 'open', $4, 'standard', $4, 0)
+       ON CONFLICT (tenant_id, channel_id, contact_id) DO UPDATE
+         SET last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at)
+       RETURNING id`,
+      [tenantId, channelId, contactId, at],
+    );
+    return { conversationId: conv[0]!.id, contactId };
+  });
+}
+
+/**
+ * Событие звонка WhatsApp.
+ *
+ * Здесь звонок только учитывается: кто звонит, в каком он состоянии,
+ * чем закончился. Принимает и кладёт трубку api — по нажатию
+ * оператора; сам голос идёт между браузером и Meta мимо нас.
+ */
+async function handleWaCall(channel: ChannelRow, ev: WaCallEvent): Promise<void> {
+  const tenantId = channel.tenant_id;
+
+  if (ev.kind === 'status') {
+    // Гудки, ответ, отказ — только у исходящих. Запись о звонке уже
+    // завёл api, когда оператор набрал; здесь её дополняем.
+    const patch: WaCallState = {};
+    if (ev.status === 'RINGING') patch.remoteRinging = '1';
+    if (ev.status === 'ACCEPTED') {
+      patch.state = 'active';
+      patch.acceptedAt = String(ev.at.getTime());
+    }
+    if (ev.status === 'REJECTED') patch.rejected = '1';
+    await patchWaCall(connection, ev.callId, patch);
+    return;
+  }
+
+  if (ev.kind === 'connect') {
+    if (ev.direction === 'out') {
+      // Ответ Meta на наше предложение соединения. Может обогнать
+      // запись api — поэтому пишем и то, что знаем сами.
+      await patchWaCall(connection, ev.callId, {
+        tenantId, channelId: channel.id, direction: 'out', peer: ev.peer,
+        ...(ev.sdp ? { answerSdp: ev.sdp } : {}),
+      }, { tenantId });
+      return;
+    }
+
+    if (!ev.peer || !ev.sdp) {
+      log('warn', 'Входящий звонок WhatsApp без номера или без SDP', { callId: ev.callId });
+      return;
+    }
+    const { conversationId, contactId } =
+      await ensureCallConversation(tenantId, channel.id, ev.peer, ev.peerName, ev.at);
+
+    await patchWaCall(connection, ev.callId, {
+      id: ev.callId, tenantId, channelId: channel.id, conversationId, contactId,
+      direction: 'in', peer: ev.peer, ...(ev.peerName ? { peerName: ev.peerName } : {}),
+      state: 'ringing', offerSdp: ev.sdp, startedAt: String(ev.at.getTime()),
+    }, { tenantId });
+    log('info', 'Входящий звонок WhatsApp', { channelId: channel.id, callId: ev.callId, conversationId });
+
+    // Вкладка может быть закрыта: звонок — тот случай, когда
+    // оповещение на телефон нужнее всего. Идёт тем же путём и с теми
+    // же настройками, что новое сообщение.
+    try {
+      await notifier.notify(
+        tenantId,
+        'message.new',
+        {
+          who: ev.peerName ?? '+' + ev.peer,
+          text: 'Вхідний дзвінок у WhatsApp',
+          channel: 'whatsapp',
+          channelId: channel.id,
+          conversationId,
+        },
+        `call:${ev.callId}`,
+      );
+    } catch (err) {
+      log('warn', 'Оповещение о звонке не ушло', {
+        callId: ev.callId, error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // ── terminate ──
+  const st = (await readWaCall(connection, ev.callId)) ?? {};
+  const direction: 'in' | 'out' = st.direction === 'out' || ev.direction === 'out' ? 'out' : 'in';
+  const peer = st.peer || ev.peer;
+
+  let conversationId = st.conversationId ?? '';
+  if (!conversationId && peer) {
+    // Записи нет: Redis её потерял или звонок начался до выкладки.
+    // Отметка в ленте всё равно должна появиться.
+    conversationId = (await ensureCallConversation(tenantId, channel.id, peer, ev.peerName, ev.at)).conversationId;
+  }
+
+  const seconds = ev.duration ?? 0;
+  const result = waCallResult({
+    duration: seconds,
+    accepted: Boolean(st.acceptedAt) && seconds > 0,
+    rejected: st.rejected === '1',
+  });
+
+  if (conversationId) {
+    const missed = direction === 'in' && result !== 'answered';
+    await withTenant(pool, tenantId, async (db) => {
+      const { rowCount } = await db.query(
+        `INSERT INTO messages
+           (tenant_id, conversation_id, channel_id, external_id, direction, sender_type,
+            sender_user_id, content, status, kind, sent_at)
+         SELECT c.tenant_id, c.id, c.channel_id, $2, $3, $4, $5::uuid,
+                jsonb_build_object('result', $6::text, 'seconds', $7::int, 'auto', true),
+                'note', 'call', $8
+           FROM conversations c
+          WHERE c.id = $1
+         ON CONFLICT (tenant_id, channel_id, external_id)
+           WHERE external_id IS NOT NULL
+           DO NOTHING`,
+        [
+          conversationId,
+          ev.callId,
+          direction,
+          direction === 'in' ? 'customer' : 'agent',
+          st.userId || null,
+          result,
+          seconds > 0 ? Math.min(seconds, 4 * 60 * 60) : null,
+          ev.at,
+        ],
+      );
+      // Пропущенный звонок — это обращение, на которое не ответили:
+      // диалог поднимается в списке и получает счётчик, как от
+      // сообщения. Состоявшийся разговор счётчик не трогает — его
+      // оператор сам и вёл.
+      if (rowCount) {
+        await db.query(
+          `UPDATE conversations
+              SET last_message_at = GREATEST(last_message_at, $2),
+                  unread_count = unread_count + $3::int,
+                  status = CASE WHEN $3::int = 1 AND status = 'resolved' THEN 'open' ELSE status END
+            WHERE id = $1`,
+          [conversationId, ev.at, missed ? 1 : 0],
+        );
+      }
+    });
+  }
+
+  await patchWaCall(connection, ev.callId, {
+    state: 'ended', endedAt: String(ev.at.getTime()), result,
+    ...(seconds > 0 ? { seconds: String(seconds) } : {}),
+    ...(ev.error ? { error: ev.error } : {}),
+  }, { ttl: WA_CALL_ENDED_TTL });
+
+  log('info', 'Звонок WhatsApp завершён', {
+    channelId: channel.id, callId: ev.callId, direction, result, seconds,
+    ...(ev.error ? { error: ev.error } : {}),
+  });
 }
 
 

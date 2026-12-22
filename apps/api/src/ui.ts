@@ -2600,6 +2600,69 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .wamanual summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--t2);padding:4px 0}
   .wamanual summary:hover{color:var(--t1)}
   .wamanual[open] summary{margin-bottom:10px}
+
+  /* ── Звонки ──
+     Док звонков висит поверх кабинета в углу: звонок приходит, когда
+     оператор занят чем угодно, и карточка не должна ни сдвигать
+     страницу, ни прятаться за ней. На телефоне угла нет — карточка
+     встаёт сверху во всю ширину.
+     Снизу оставлено место под кнопку поддержки: она стоит в том же углу,
+     и карточка, легшая на неё, прятала бы под ней «положить трубку». */
+  #callDock{position:fixed;right:18px;bottom:82px;z-index:80;display:flex;flex-direction:column;gap:10px;
+    width:340px;max-width:calc(100vw - 32px);pointer-events:none}
+  #callDock:empty{display:none}
+  .callc{pointer-events:auto;background:var(--panel);border:1px solid var(--line);border-radius:26px;
+    box-shadow:var(--lift);padding:16px;display:flex;flex-direction:column;gap:14px;
+    animation:callIn .42s var(--spring) both}
+  @keyframes callIn{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+  .callc .cw{display:flex;align-items:center;gap:12px;min-width:0}
+  .callc .cw .avwrap{flex:none}
+  .callc .cn{min-width:0;flex:1}
+  .callc .cn b{display:block;font-size:15px;font-weight:700;color:var(--t1);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .callc .cn span{display:block;font-size:13px;color:var(--t2);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;margin-top:2px}
+  .callc .ct{font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--t1);
+    font-variant-numeric:tabular-nums;flex:none}
+  .callc .cb{display:flex;gap:8px}
+  .callc .cb button{flex:1;height:44px;border-radius:999px;border:0;font:inherit;font-size:14px;font-weight:700;
+    cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    transition:transform .28s var(--spring),filter .2s}
+  .callc .cb button:active{transform:scale(.95)}
+  .callc .cb button[disabled]{opacity:.55;cursor:default}
+  .callc .cb button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;
+    stroke-linecap:round;stroke-linejoin:round}
+  .callc .cb .yes{background:var(--grad);color:var(--on-grad)}
+  .callc .cb .no{background:var(--crit-bg);color:var(--crit)}
+  .callc .cb .end{background:var(--crit);color:#fff}
+  .callc .cb .soft{background:var(--panel2);color:var(--t1)}
+  .callc .cb .soft.on{background:var(--t1);color:var(--panel)}
+  .callc .cb .rnd{flex:none;width:44px;padding:0}
+  /* Звенящий звонок дышит: кольцо вокруг аватара расходится, пока не
+     ответили. Тем, кто просил меньше движения, кольцо стоит на месте. */
+  .callc.ring .cw .avwrap{border-radius:50%;animation:callRing 1.6s ease-out infinite}
+  @keyframes callRing{0%{box-shadow:0 0 0 0 rgba(37,193,101,.45)}100%{box-shadow:0 0 0 14px rgba(37,193,101,0)}}
+  @media (prefers-reduced-motion:reduce){
+    .callc{animation:none}
+    .callc.ring .cw .avwrap{animation:none;box-shadow:0 0 0 3px rgba(37,193,101,.45)}
+  }
+  .callc .cnote{font-size:13px;line-height:1.45;color:var(--t2)}
+  @media (max-width:820px){
+    #callDock{left:12px;right:12px;top:12px;bottom:auto;width:auto;max-width:none}
+  }
+  /* Кнопка звонка в шапке переписки. */
+  #aCall svg{width:18px;height:18px}
+  #aCall.live{background:var(--grad);color:var(--on-grad);border-color:transparent}
+  /* Переключатель звонков на странице канала. */
+  .wacall{display:flex;align-items:flex-start;gap:14px}
+  .wacall .wtxt{flex:1;min-width:0}
+  .wacall .wtxt b{display:block;font-size:14px;font-weight:700;color:var(--t1)}
+  .wacall .wtxt span{display:block;font-size:13px;line-height:1.5;color:var(--t2);margin-top:4px}
+  .wacall .sw{flex:none;margin-top:2px}
+  /* Отметка о звонке на узком экране: слова переносятся строкой, а не
+     сжимаются в столбики по одному слову. */
+  .note.call .nh{flex-wrap:wrap;row-gap:2px}
+  .note.call .nh span{white-space:nowrap}
   /* ═══ По прототипу: конец ═══ */
 </style>
 </head>
@@ -3431,26 +3494,22 @@ function renderHead(){
          действие смены, второе — то, что меняют сразу после него.
          Спрячь статус за вторым касанием, и его перестанут ставить
          вовсе. */
+      (c.channel_type === 'whatsapp' && callChannelOn(c.channel_id)
+        ? '<button class="ghost mini iq' +
+          (CALL.id && CALL.last && CALL.last.conversationId === c.id ? ' live' : '') +
+          '" id="aCall" title="' + L('Подзвонити у WhatsApp') + '" aria-label="' +
+          L('Подзвонити у WhatsApp') + '"' + (CALL.busy || CALL.id ? ' disabled' : '') + '>' +
+          icon('phone') + '</button>'
+        : '') +
       '<div class="amore" id="aMore">' +
-      /* Звонок. Голос в кабинет мы не несём — его неоткуда взять: ни
-         сессия WhatsApp, ни сессия Telegram не дают звонить ничем, что
-         можно поставить людям в рабочий сервис. Кнопка делает то, что
-         и так делает оператор, только без переписывания номера рукой:
-         открывает набор на его устройстве. А за ней встаёт отметка в
-         ленте, ради которой всё и затевалось.
-
-         Без номера кнопки нет вовсе: под постом в инстаграме и в чате
-         на сайте звонить некуда, и серая кнопка «нельзя» сообщала бы
-         об этом каждый раз заново. */
-      /* Кнопки звонка здесь нет намеренно.
-         Она открывала набор номера на устройстве оператора — и это
-         честно описывало то, что мы умеем, но не то, чего от кабинета
-         ждут. Звонок из кабинета — это голос в кабинете, а до него
-         нужен VoIP, которого у нас пока нет. Кнопка вернётся вместе с
-         ним и будет другой.
-         Запись о звонке при этом осталась: ручка, вид сообщения и
-         отрисовка в ленте на месте, и уже сделанные отметки видны.
-         Убран только способ начать — он и менялся бы первым. */
+      /* Кнопка звонка вернулась — и теперь это голос в кабинете, а
+         не набор номера на устройстве оператора. Есть она только там,
+         где звонить действительно можно: диалог номера WhatsApp
+         Business, на котором звонки включены. В остальных каналах её
+         нет вовсе, как и раньше: серая кнопка «нельзя» сообщала бы об
+         этом каждый раз заново.
+         Стоит вне «…»: во время разговора с клиентом до неё тянутся
+         сразу, а не вторым касанием. */
       /* Передача конкретному человеку. Списком, а не поиском: операторов
          в смене единицы, и выпадающий список честнее показывает, что
          выбор невелик. */
@@ -3506,6 +3565,8 @@ function renderHead(){
     e.stopPropagation();
     el('thead').classList.toggle('more-on');
   };
+
+  if (el('aCall')) el('aCall').onclick = function(){ callStart(c.id) };
 
   if (el('aTake')) el('aTake').onclick = function(){
     if (ME && ME.user) patchConv({ assigneeId: ME.user.id });
@@ -3817,11 +3878,21 @@ function loadThread(){
                 : '')
             : c.result === 'no_answer' ? L('Не взяв трубку')
             : L('Скинув дзвінок');
+        /* Отметку, которую записал сам кабинет по звонку WhatsApp,
+           читаем иначе. Ручная говорит о клиенте, которому звонили:
+           «не взяв трубку». У входящего, на который не ответили, не
+           взяли трубку мы — и это надо назвать своим именем. */
+        if (c.auto && m.direction === 'in' && c.result !== 'answered')
+          how = c.result === 'declined' ? L('Відхилили') : L('Пропущений');
+        if (c.auto && m.direction !== 'in' && c.result !== 'answered')
+          how = c.result === 'declined' ? L('Клієнт відхилив') : L('Клієнт не відповів');
+        var by = m.author_name ? esc(m.author_name) + '<span>· </span>'
+          : c.auto ? '' : esc(L('співробітник')) + '<span>· </span>';
         return day + '<div class="note call" data-mid="' + m.id + '"><div class="nh">' +
           icon('phone') +
           (m.direction === 'in' ? L('<span>Дзвінок клієнта</span>') : L('<span>Дзвінок</span>')) +
-          '<span>· </span>' + esc(how) + '<span>· </span>' +
-          esc(m.author_name || L('співробітник')) + '<span>· </span>' +
+          (c.auto ? '<span>· </span><span>WhatsApp</span>' : '') +
+          '<span>· </span>' + esc(how) + '<span>· </span>' + by +
           esc(clockTime(m.sent_at)) + '</div>' +
           (c.text ? esc(c.text) : '') + '</div>';
       }
@@ -4268,13 +4339,12 @@ function renderComposer(force){
 }
 
 /**
- * Отметка о звонке.
+ * Отметка о звонке, поставленная рукой.
  *
- * Звонить из браузера нам нечем: ни сессия WhatsApp, ни сессия
- * Telegram не дают голоса ничем, что можно поставить людям в рабочий
- * сервис, а строить ради кнопки медиасервер — это месяцы. Поэтому
- * кнопка открывает набор на устройстве оператора, а сюда приходит то,
- * чего без нас не было бы нигде: что звонок был, когда и чем кончился.
+ * Голос в кабинете есть только у номеров WhatsApp Business — там
+ * отметку пишет сам сервер, когда звонок кончается. Во всех остальных
+ * каналах звонят мимо браузера, с телефона, и сюда приходит то, чего
+ * без нас не было бы нигде: что звонок был, когда и чем кончился.
  *
  * Длительность считаем от нажатия кнопки до ответа на вопрос. Это не
  * время разговора — это время отсутствия, и оно всегда чуть больше.
@@ -4295,6 +4365,524 @@ function saveCall(result){
       if (current === conv) loadThread();
     })
     .catch(function(){ toast(L('Не вдалося зберегти відмітку')) });
+}
+
+/* ══════════════ Звонки WhatsApp Business ══════════════ */
+
+/**
+ * Голос в кабинете.
+ *
+ * Разговор идёт между этим браузером и Meta напрямую, по WebRTC;
+ * сервер Rozmovio только передаёт описания соединения. Отсюда и
+ * порядок: входящий — Meta уже прислала своё описание, мы включаем
+ * микрофон, отвечаем своим и просим сервер принять звонок; исходящий
+ * — мы шлём своё, а ответ Meta приходит позже, следующим опросом.
+ *
+ * Микрофон включается только по нажатию: ни звенящий звонок, ни
+ * открытая страница его не трогают. И выключается сразу, как звонок
+ * кончился, — значок записи на вкладке не должен гореть ни секунды
+ * дольше разговора.
+ *
+ * Звонок живёт в одной вкладке. Во второй вкладке того же человека
+ * карточки разговора нет: управлять звуком, которого в ней нет,
+ * нечем.
+ */
+var CALL = { list:[], id:null, dir:null, pc:null, stream:null, muted:false, since:0, began:0,
+  answered:false, busy:false, ask:null, gone:{}, tick:null, ring:null, last:null, polling:false };
+
+/** Включены ли звонки хотя бы на одном номере (или на этом). */
+function callChannelOn(channelId){
+  for (var i = 0; i < CHANNELS.length; i++){
+    var c = CHANNELS[i];
+    if (c.type === 'whatsapp' && c.status === 'active' && c.meta && c.meta.calling &&
+        (!channelId || c.id === channelId)) return true;
+  }
+  return false;
+}
+
+function pollCalls(){
+  if (!TOKEN || CALL.polling) return;
+  // Нет номера со звонками — и спрашивать не о чем.
+  if (!CALL.id && !callChannelOn()){
+    if (CALL.list.length){ CALL.list = []; paintCalls() }
+    return;
+  }
+  CALL.polling = true;
+  api('/calls').then(function(d){
+    CALL.list = (d && d.calls) || [];
+    callSync();
+    paintCalls();
+  }).catch(function(){}).then(function(){ CALL.polling = false });
+}
+
+/** Сверить свой звонок с тем, что знает сервер. */
+function callSync(){
+  if (!CALL.id) return;
+  var me = null;
+  CALL.list.forEach(function(c){ if (c.id === CALL.id) me = c });
+  if (!me){
+    // Только что набрали: запись могла ещё не дойти до списка.
+    if (Date.now() - CALL.began < 8000) return;
+    callDrop(L('Дзвінок завершено'));
+    return;
+  }
+  CALL.last = me;
+  if (me.state === 'ended'){
+    callDrop(CALL.dir === 'out' && !CALL.since
+      ? (me.result === 'declined' ? L('Клієнт відхилив дзвінок') : L('Клієнт не відповів'))
+      : L('Дзвінок завершено'));
+    return;
+  }
+  if (CALL.dir === 'out' && me.answerSdp && !CALL.answered && CALL.pc){
+    CALL.answered = true;
+    CALL.pc.setRemoteDescription({ type:'answer', sdp: me.answerSdp }).catch(function(){
+      toast(L('Не вдалося встановити зʼєднання'));
+      callHangup();
+    });
+  }
+  if (me.state === 'active' && !CALL.since){
+    CALL.since = Date.now();
+    callLive(true);
+  }
+}
+
+function callWhy(e){
+  var m = (e && e.message) || '';
+  var n = (e && e.name) || '';
+  if (m === 'nomic' || n === 'NotAllowedError' || n === 'NotFoundError' || n === 'NotReadableError')
+    return L('Немає доступу до мікрофона. Дозвольте його в браузері й спробуйте ще раз');
+  if (m === 'call_taken') return L('Дзвінок уже прийняв інший оператор');
+  if (m === 'call_gone' || m === 'call_not_found') return L('Дзвінок уже завершився');
+  if (m === 'not_callable') return L('У цьому чаті дзвінки недоступні');
+  if (m === 'meta_refused') return (e.payload && e.payload.message) || L('Meta відхилила дзвінок');
+  return L('Не вдалося зʼєднати');
+}
+
+function callMedia(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection)
+    return Promise.reject(new Error('nomic'));
+  return navigator.mediaDevices.getUserMedia({
+    audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true }, video:false
+  });
+}
+
+function callPeer(stream, live){
+  var pc = new RTCPeerConnection({ bundlePolicy:'max-bundle' });
+  stream.getAudioTracks().forEach(function(t){ t.enabled = live; pc.addTrack(t, stream) });
+  pc.ontrack = function(e){
+    var a = el('callAudio');
+    if (!a){
+      a = document.createElement('audio');
+      a.id = 'callAudio';
+      a.autoplay = true;
+      document.body.appendChild(a);
+    }
+    a.srcObject = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+    var p = a.play();
+    if (p && p.catch) p.catch(function(){});
+  };
+  pc.onconnectionstatechange = function(){
+    if (pc !== CALL.pc) return;
+    if (pc.connectionState === 'failed'){
+      toast(L('Зʼєднання розірвалось'));
+      callHangup();
+    }
+  };
+  return pc;
+}
+
+/* Meta ждёт описание соединения целиком, с адресами: досылать их по
+   одному, как принято между двумя браузерами, ей некуда. Поэтому ждём,
+   пока браузер соберёт адреса, — но не дольше двух с половиной секунд:
+   на ответ клиенту их всего тридцать. */
+function callIce(pc){
+  return new Promise(function(res){
+    if (pc.iceGatheringState === 'complete') return res();
+    var done = false;
+    var fin = function(){ if (!done){ done = true; res() } };
+    pc.addEventListener('icegatheringstatechange', function(){
+      if (pc.iceGatheringState === 'complete') fin();
+    });
+    setTimeout(fin, 2500);
+  });
+}
+
+function callFree(pc, stream){
+  try { if (pc) pc.close() } catch (e) {}
+  try { if (stream) stream.getTracks().forEach(function(t){ t.stop() }) } catch (e) {}
+  var a = el('callAudio');
+  if (a) a.srcObject = null;
+}
+
+function callAccept(id){
+  if (CALL.busy || CALL.id) return;
+  var c = null;
+  CALL.list.forEach(function(x){ if (x.id === id) c = x });
+  if (!c || !c.offerSdp) return;
+  CALL.busy = id;
+  callRing(false);
+  paintCalls();
+  var stream = null, pc = null;
+  callMedia().then(function(s){
+    stream = s;
+    // До ответа сервера микрофон молчит: Meta просит не слать звук,
+    // пока она не подтвердила приём, иначе первые слова обрежутся.
+    pc = callPeer(s, false);
+    return pc.setRemoteDescription({ type:'offer', sdp: c.offerSdp });
+  }).then(function(){ return pc.createAnswer() })
+    .then(function(a){ return pc.setLocalDescription(a) })
+    .then(function(){ return callIce(pc) })
+    .then(function(){
+      return api('/calls/' + encodeURIComponent(id) + '/accept',
+        { method:'POST', body:{ sdp: pc.localDescription.sdp } });
+    })
+    .then(function(){
+      CALL.id = id; CALL.dir = 'in'; CALL.pc = pc; CALL.stream = stream;
+      CALL.muted = false; CALL.since = Date.now(); CALL.began = Date.now();
+      CALL.answered = true; CALL.busy = false; CALL.last = c;
+      stream.getAudioTracks().forEach(function(t){ t.enabled = true });
+      callLive(true);
+      paintCalls();
+      if (c.conversationId){ setView('chats'); openConv(c.conversationId) }
+    })
+    .catch(function(e){
+      CALL.busy = false;
+      callFree(pc, stream);
+      var m = (e && e.message) || '';
+      if (m === 'call_taken' || m === 'call_gone' || m === 'call_not_found') CALL.gone[id] = 1;
+      toast(callWhy(e));
+      paintCalls();
+    });
+}
+
+/* Отклонить — значит отклонить для клиента: он услышит отбой. Иначе
+   нельзя: звонок один на всех, и «не мне» от «никому» Meta не
+   отличает. */
+function callReject(id){
+  CALL.gone[id] = 1;
+  callRing(false);
+  paintCalls();
+  api('/calls/' + encodeURIComponent(id) + '/reject', { method:'POST' }).catch(function(){});
+}
+
+function callStart(convId){
+  if (CALL.busy || CALL.id){ toast(L('Спершу завершіть поточний дзвінок')); return }
+  var c = convs.filter(function(x){ return x.id === convId })[0];
+  if (!c) return;
+  CALL.busy = 'out';
+  CALL.ask = null;
+  renderHead();
+  // Сначала спрашиваем, можно ли: WhatsApp даёт звонить клиенту
+  // только с его согласия, и узнать об отказе лучше до микрофона.
+  api('/conversations/' + convId + '/call-permission').then(function(p){
+    if (!p || !p.callable) throw new Error('not_callable');
+    if (!p.canCall){
+      CALL.busy = false;
+      CALL.ask = { conv: convId, name: c.display_name || c.phone_e164 || '',
+        contactId: c.contact_id, canAsk: p.canAsk !== false, granted: Boolean(p.granted) };
+      renderHead();
+      paintCalls();
+      return null;
+    }
+    return callDial(c);
+  }).catch(function(e){
+    CALL.busy = false;
+    toast(callWhy(e));
+    renderHead();
+    paintCalls();
+  });
+}
+
+function callDial(c){
+  var stream = null, pc = null;
+  return callMedia().then(function(s){
+    stream = s;
+    pc = callPeer(s, true);
+    return pc.createOffer();
+  }).then(function(o){ return pc.setLocalDescription(o) })
+    .then(function(){ return callIce(pc) })
+    .then(function(){
+      return api('/conversations/' + c.id + '/call',
+        { method:'POST', body:{ sdp: pc.localDescription.sdp } });
+    })
+    .then(function(d){
+      CALL.id = d.id; CALL.dir = 'out'; CALL.pc = pc; CALL.stream = stream;
+      CALL.muted = false; CALL.since = 0; CALL.began = Date.now();
+      CALL.answered = false; CALL.busy = false;
+      CALL.last = { id:d.id, direction:'out', state:'dialing', name:c.display_name,
+        phone:c.phone_e164, contactId:c.contact_id, conversationId:c.id };
+      renderHead();
+      paintCalls();
+      pollCalls();
+    })
+    .catch(function(e){
+      CALL.busy = false;
+      callFree(pc, stream);
+      if (e && e.message === 'no_permission'){
+        CALL.ask = { conv: c.id, name: c.display_name || c.phone_e164 || '',
+          contactId: c.contact_id, canAsk: true, granted: false };
+      } else toast(callWhy(e));
+      renderHead();
+      paintCalls();
+    });
+}
+
+function callHangup(){
+  var id = CALL.id;
+  if (!id) return;
+  api('/calls/' + encodeURIComponent(id) + '/hangup', { method:'POST' }).catch(function(){});
+  callDrop(L('Дзвінок завершено'));
+}
+
+function callDrop(text){
+  var conv = CALL.last && CALL.last.conversationId;
+  callFree(CALL.pc, CALL.stream);
+  if (CALL.id) CALL.gone[CALL.id] = 1;
+  CALL.id = null; CALL.dir = null; CALL.pc = null; CALL.stream = null;
+  CALL.since = 0; CALL.last = null; CALL.muted = false; CALL.answered = false;
+  callLive(false);
+  if (text) toast(text);
+  renderHead();
+  paintCalls();
+  // Отметка в ленте появляется, когда о конце звонка сообщит Meta, —
+  // обычно через секунду-две после отбоя.
+  if (conv) setTimeout(function(){ if (current === conv) loadThread(); refresh() }, 2500);
+}
+
+function callMute(){
+  if (!CALL.stream) return;
+  CALL.muted = !CALL.muted;
+  CALL.stream.getAudioTracks().forEach(function(t){ t.enabled = !CALL.muted });
+  paintCalls();
+}
+
+function callLive(on){
+  if (CALL.tick){ clearInterval(CALL.tick); CALL.tick = null }
+  if (on) CALL.tick = setInterval(callClock, 1000);
+  callClock();
+}
+
+function callClock(){
+  var n = el('callT');
+  if (!n || !CALL.since) return;
+  var s = Math.max(0, Math.floor((Date.now() - CALL.since) / 1000));
+  var m = Math.floor(s / 60), r = s % 60;
+  n.textContent = m + ':' + (r < 10 ? '0' : '') + r;
+}
+
+/* Звонок слышно. Два коротких тона раз в две секунды — рисуются
+   звуковой картой, файла нет. Браузер даёт звучать только странице, с
+   которой человек уже что-то делал; на только что открытой вкладке
+   звонок будет немым, и это ограничение браузера, а не наше. */
+function callRing(on){
+  if (!on){
+    if (CALL.ring){
+      clearInterval(CALL.ring.t);
+      try { CALL.ring.ctx.close() } catch (e) {}
+      CALL.ring = null;
+    }
+    return;
+  }
+  if (CALL.ring) return;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    var ctx = new AC();
+    var beep = function(){
+      if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(function(){});
+      [0, 0.28].forEach(function(at){
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = at ? 660 : 520;
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+        g.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + at + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.24);
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.start(ctx.currentTime + at);
+        o.stop(ctx.currentTime + at + 0.26);
+      });
+    };
+    beep();
+    CALL.ring = { ctx: ctx, t: setInterval(beep, 1900) };
+  } catch (e) {}
+}
+
+function callAskSend(yes){
+  var a = CALL.ask;
+  if (!a) return;
+  if (!yes){ CALL.ask = null; paintCalls(); return }
+  a.busy = true;
+  paintCalls();
+  api('/conversations/' + a.conv + '/call-permission',
+    { method:'POST', body:{ text: L('Можна вам зателефонувати у WhatsApp?') } })
+    .then(function(){
+      CALL.ask = null;
+      toast(L('Запит надіслано. Відповідь клієнта зʼявиться в чаті'));
+      paintCalls();
+      if (current === a.conv) loadThread();
+    })
+    .catch(function(e){
+      CALL.ask = null;
+      toast((e && e.payload && e.payload.message) || L('Не вдалося надіслати запит'));
+      paintCalls();
+    });
+}
+
+function callWho(c){
+  return '<div class="cw">' +
+    chAvatar('whatsapp', c.contactId, c.name || c.phone) +
+    '<div class="cn"><b>' + esc(c.name || c.phone || L('Без імені')) + '</b>';
+}
+
+/**
+ * Карточки звонков в углу.
+ *
+ * Перерисовываются только когда что-то изменилось: опрос идёт раз в
+ * две секунды, и карточка, которая каждый раз появляется заново,
+ * мигала бы и сбрасывала нажатие, сделанное в эту секунду.
+ */
+function paintCalls(){
+  var dock = el('callDock');
+  if (!dock){
+    dock = document.createElement('div');
+    dock.id = 'callDock';
+    document.body.appendChild(dock);
+  }
+  var html = '', key = '', ringing = false;
+
+  if (CALL.id && CALL.last){
+    var m = CALL.last;
+    var talking = Boolean(CALL.since);
+    var sub = talking ? L('Розмова · WhatsApp')
+      : m.remoteRinging ? L('Йдуть гудки…') : L('Дзвонимо…');
+    key += 'me:' + CALL.id + ':' + (talking ? 1 : 0) + ':' + (m.remoteRinging ? 1 : 0) + ':' + (CALL.muted ? 1 : 0) + '|';
+    html += '<div class="callc">' + callWho(m) + '<span>' + esc(sub) + '</span></div>' +
+      (talking ? '<div class="ct" id="callT">0:00</div>' : '') + '</div>' +
+      '<div class="cb">' +
+      (talking
+        ? '<button class="soft' + (CALL.muted ? ' on' : '') + '" id="callMuteB">' +
+          esc(CALL.muted ? L('Мікрофон вимкнено') : L('Вимкнути мікрофон')) + '</button>'
+        : '') +
+      '<button class="end' + (talking ? ' rnd' : '') + '" id="callEndB" title="' + esc(L('Завершити')) +
+        '" aria-label="' + esc(L('Завершити')) + '">' + icon('phoneOff') +
+        (talking ? '' : '<span>' + esc(L('Скасувати')) + '</span>') + '</button>' +
+      '</div></div>';
+  }
+
+  CALL.list.forEach(function(c){
+    if (c.id === CALL.id || c.direction !== 'in' || c.state !== 'ringing' || CALL.gone[c.id]) return;
+    var wait = CALL.busy === c.id;
+    if (!wait && !CALL.id) ringing = true;
+    key += 'in:' + c.id + ':' + (wait ? 1 : 0) + ':' + (CALL.id ? 1 : 0) + '|';
+    html += '<div class="callc' + (wait ? '' : ' ring') + '">' + callWho(c) +
+      '<span>' + esc(wait ? L('Зʼєднуємо…') : L('Вхідний дзвінок · WhatsApp')) + '</span></div></div>' +
+      '<div class="cb">' +
+      '<button class="no" data-cno="' + esc(c.id) + '"' + (wait ? ' disabled' : '') + '>' +
+        esc(L('Відхилити')) + '</button>' +
+      // Пока идёт свой разговор, второй принять нечем: микрофон один.
+      '<button class="yes" data-cyes="' + esc(c.id) + '"' + (wait || CALL.id ? ' disabled' : '') + '>' +
+        icon('phone') + '<span>' + esc(L('Прийняти')) + '</span></button>' +
+      '</div></div>';
+  });
+
+  if (CALL.ask){
+    var a = CALL.ask;
+    key += 'ask:' + a.conv + ':' + (a.busy ? 1 : 0) + ':' + (a.canAsk ? 1 : 0) + '|';
+    html += '<div class="callc">' + callWho({ contactId:a.contactId, name:a.name }) +
+      '<span>' + esc(L('Потрібен дозвіл на дзвінки')) + '</span></div></div>' +
+      '<div class="cnote">' + esc(a.canAsk
+        ? L('WhatsApp дозволяє дзвонити клієнту лише після його згоди. Надішлемо запит у чат — клієнт відповість однією кнопкою.')
+        : (a.granted
+          ? L('На сьогодні ліміт дзвінків цьому клієнту вичерпано. Спробуйте завтра.')
+          : L('Запит уже надсилали. Meta дозволяє один запит на добу і два на тиждень — зачекайте на відповідь клієнта.'))) +
+      '</div><div class="cb">' +
+      '<button class="soft" id="callAskNo">' + esc(a.canAsk ? L('Не зараз') : L('Зрозуміло')) + '</button>' +
+      (a.canAsk
+        ? '<button class="yes" id="callAskYes"' + (a.busy ? ' disabled' : '') + '>' +
+          esc(L('Запросити дозвіл')) + '</button>'
+        : '') +
+      '</div></div>';
+  }
+
+  if (dock.dataset.key !== key){
+    dock.dataset.key = key;
+    dock.innerHTML = html;
+    Array.prototype.forEach.call(dock.querySelectorAll('[data-cyes]'), function(b){
+      b.onclick = function(){ callAccept(b.dataset.cyes) };
+    });
+    Array.prototype.forEach.call(dock.querySelectorAll('[data-cno]'), function(b){
+      b.onclick = function(){ callReject(b.dataset.cno) };
+    });
+    if (el('callEndB')) el('callEndB').onclick = callHangup;
+    if (el('callMuteB')) el('callMuteB').onclick = callMute;
+    if (el('callAskNo')) el('callAskNo').onclick = function(){ callAskSend(false) };
+    if (el('callAskYes')) el('callAskYes').onclick = function(){ callAskSend(true) };
+    paintAvatars();
+  }
+  callRing(ringing);
+  callClock();
+}
+
+/* Вкладку закрыли посреди разговора. Соединение браузер оборвёт сам,
+   но Meta об этом узнает не сразу, а клиент будет слушать тишину.
+   Отбой уходит запросом, который переживает закрытие страницы. */
+window.addEventListener('pagehide', function(){
+  if (!CALL.id) return;
+  try {
+    fetch('/calls/' + encodeURIComponent(CALL.id) + '/hangup',
+      { method:'POST', keepalive:true, headers:{ Authorization:'Bearer ' + TOKEN } });
+  } catch (e) {}
+});
+
+/** Звонки на странице канала: включены ли и переключатель. */
+function waCallPanel(id){
+  var box = el('waCallBox');
+  if (!box) return;
+  var draw = function(d, note){
+    var on = Boolean(d && d.enabled);
+    box.innerHTML = '<div class="pg-sec"><h3>' + esc(L('Дзвінки')) + '</h3><div class="tile">' +
+      '<div class="wacall"><div class="wtxt"><b>' + esc(L('Голосові дзвінки у WhatsApp')) + '</b>' +
+      '<span>' + esc(L('Клієнт бачить кнопку дзвінка у чаті з вашим номером, а оператор відповідає прямо в кабінеті, через мікрофон браузера. Вхідні дзвінки безкоштовні. Щоб подзвонити клієнту першим, потрібна його згода — кабінет сам запропонує її запросити; хвилини таких дзвінків Meta тарифікує.')) +
+      '</span></div>' +
+      (isAdmin()
+        ? '<input type="checkbox" class="sw" role="switch" id="waCallSw" data-on="' + (on ? 1 : 0) + '"' +
+          (on ? ' checked' : '') + ' aria-label="' + esc(L('Голосові дзвінки у WhatsApp')) + '">'
+        : '<span class="pill">' + esc(on ? L('увімкнено') : L('вимкнено')) + '</span>') +
+      '</div>' +
+      (d && d.restricted
+        ? '<div class="err" style="margin-top:10px">' + esc(L('Meta тимчасово обмежила дзвінки на цьому номері: ') + d.restricted) + '</div>'
+        : '') +
+      (note ? '<div class="err" style="margin-top:10px">' + esc(note) + '</div>' : '') +
+      '</div></div>';
+    var sw = el('waCallSw');
+    if (sw) sw.onchange = function(){
+      var want = sw.checked;
+      sw.disabled = true;
+      api('/settings/channels/' + id + '/calling', { method:'POST', body:{ enabled: want } })
+        .then(function(r){
+          for (var i = 0; i < CHANNELS.length; i++) if (CHANNELS[i].id === id){
+            CHANNELS[i].meta = CHANNELS[i].meta || {};
+            CHANNELS[i].meta.calling = Boolean(r && r.enabled);
+          }
+          draw({ enabled: Boolean(r && r.enabled), restricted: d && d.restricted }, '');
+          toast(want ? L('Дзвінки увімкнено') : L('Дзвінки вимкнено'));
+        })
+        .catch(function(e){
+          draw(d, L('Meta не дозволила змінити налаштування: ') +
+            ((e && e.payload && e.payload.message) || L('невідома причина')) + '. ' +
+            L('Найчастіше причина — добовий ліміт номера менший за 2000 отримувачів: дзвінки Meta вмикає лише з нього.'));
+        });
+    };
+  };
+  box.innerHTML = '<div class="pg-sec"><h3>' + esc(L('Дзвінки')) + '</h3><div class="tile"><div class="sub">' +
+    esc(L('Питаємо в Meta…')) + '</div></div></div>';
+  api('/settings/channels/' + id + '/calling')
+    .then(function(d){
+      draw(d, d && d.known === false
+        ? L('Не вдалося дізнатись стан у Meta: ') + (d.message || '') : '');
+    })
+    .catch(function(){ draw({ enabled:false }, L('Не вдалося дізнатись стан у Meta')) });
 }
 
 /**
@@ -8953,6 +9541,7 @@ function openChannel(id){
         L('<div class="acts"><button class="ghost mini" id="waCheck">Перевірити</button></div>') +
         '<div id="waCheckOut"></div></div></div>'
       : '') +
+    (c.type === 'whatsapp' ? '<div id="waCallBox"></div>' : '') +
     '<div id="chTeam"></div>' +
 
     L('<div class="pg-sec"><h3>Автоматизація</h3><div class="grid">') +
@@ -8970,6 +9559,7 @@ function openChannel(id){
 
   if (el('waTplList')) el('waTplList').onclick = function(){ waTplList(id) };
   if (el('waCheck')) el('waCheck').onclick = function(){ waCheck(id) };
+  if (c.type === 'whatsapp') waCallPanel(id);
   if (el('waTplNew')) waTplForm(id);
 
   el('chBack').onclick = tabChannels;
@@ -12663,6 +13253,7 @@ var ICONS = {
   auto:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>',
   card:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
   phone:'<path d="M15.5 21A12.5 12.5 0 0 1 3 8.5 2.5 2.5 0 0 1 5.5 6h2a1 1 0 0 1 1 .8l.6 2.6a1 1 0 0 1-.3 1l-1.4 1.3a11 11 0 0 0 4.9 4.9l1.3-1.4a1 1 0 0 1 1-.3l2.6.6a1 1 0 0 1 .8 1v2A2.5 2.5 0 0 1 15.5 21z"/>',
+  phoneOff:'<path d="M3 13.5c5-4.7 13-4.7 18 0l-1.6 2.4a1 1 0 0 1-1.2.4l-2.5-1a1 1 0 0 1-.6-.9v-1.6a10 10 0 0 0-6.2 0v1.6a1 1 0 0 1-.6.9l-2.5 1a1 1 0 0 1-1.2-.4z"/>',
   help:'<circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.4-2.8 4M12 17.5h.01"/>'
 };
 
@@ -14658,6 +15249,11 @@ function start(){
   // Три секунды — компромисс: живо ощущается и не создаёт заметной
   // нагрузки. Позже сюда встанут вебсокеты, и опрос уйдёт.
   timer = setInterval(refresh, 3000);
+  /* Звонки спрашиваем чаще и отдельно: три секунды для списка чатов
+     незаметны, а для звонящего телефона — это лишний гудок. Запрос
+     уходит только когда хотя бы на одном номере звонки включены. */
+  setInterval(pollCalls, 2000);
+  setTimeout(pollCalls, 1200);
 }
 
 /**

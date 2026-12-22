@@ -19,6 +19,7 @@ export * from './zoho-token.js';
 export * from './viber.js';
 export * from './gateway.js';
 export * from './whatsapp.js';
+export * from './wa-calls.js';
 export * from './outreach.js';
 export * from './unread.js';
 export * from './custom.js';

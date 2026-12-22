@@ -53,6 +53,7 @@ import {
 import { INBOX_HTML, UI_BUILD } from './ui.js';
 import { registerSettings } from './settings.js';
 import { registerInbox } from './inbox.js';
+import { registerCalls } from './calls.js';
 import { registerWebhooks } from './webhooks.js';
 import { registerEmailAuth } from './auth-email.js';
 import { createMailer } from './mailer.js';
@@ -904,6 +905,24 @@ registerCustom(app, {
 registerStatuses(app, {
   pool,
   requireAuth: (req) => requireAuth(req as never),
+});
+
+/* Звонки WhatsApp Business. Адрес Graph API подменяется только на
+   адрес этой же машины: переменная нужна, чтобы прогнать звонок на
+   подставном сервере, и не должна уметь увести токены клиентов на
+   чужой хост, даже если её впишут по ошибке. */
+const CALLS_GRAPH_ROOT = /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.test(
+  process.env['META_GRAPH_ROOT'] ?? '',
+)
+  ? (process.env['META_GRAPH_ROOT'] as string)
+  : '';
+
+registerCalls(app, {
+  pool,
+  masterKey,
+  requireAuth: (req) => requireAuth(req as never),
+  redis,
+  ...(CALLS_GRAPH_ROOT ? { graphRoot: CALLS_GRAPH_ROOT } : {}),
 });
 
 registerAnalytics(app, {

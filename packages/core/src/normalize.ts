@@ -1,4 +1,5 @@
 import type { Attachment, ChannelType, MessageContent, UnifiedMessage } from './types.js';
+import { waCallPermissionReplyText } from './wa-calls.js';
 
 /**
  * Нормализация входящих апдейтов в UnifiedMessage.
@@ -230,6 +231,7 @@ interface WaMessage {
   sticker?: WaMediaRef;
   location?: { latitude: number; longitude: number };
   context?: { id?: string };
+  interactive?: unknown;
 }
 
 export interface MetaWebhookPayload {
@@ -299,6 +301,16 @@ export function normalizeWhatsApp(
           content.location = { lat: m.location.latitude, lng: m.location.longitude };
         }
         if (m.context?.id) content.replyToExternalId = m.context.id;
+
+        // Ответ на просьбу разрешить звонки: текста в нём нет, только
+        // нажатая кнопка. Без этой строки он пропадал бы молча.
+        if (!content.text) {
+          const reply = waCallPermissionReplyText(m.interactive);
+          if (reply) {
+            content.text = reply;
+            delete content.replyToExternalId;
+          }
+        }
 
         if (!content.text && !content.attachments && !content.location) continue;
 
