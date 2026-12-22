@@ -13,6 +13,7 @@
     "big-integer": "^1.6.52",
     "bullmq": "^5.34.4",
     "ioredis": "^5.4.2",
+    "ntgcalls": "^3.0.7",
     "pg": "^8.13.1",
     "telegram": "^2.26.22"
   }

@@ -2646,7 +2646,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
     .callc{animation:none}
     .callc.ring .cw .avwrap{animation:none;box-shadow:0 0 0 3px rgba(37,193,101,.45)}
   }
-  .callc .cnote{font-size:13px;line-height:1.45;color:var(--t2)}
+  .callc .cnote{font-size:13px;line-height:1.45;color:var(--t2);margin-top:4px}
   @media (max-width:820px){
     #callDock{left:12px;right:12px;top:12px;bottom:auto;width:auto;max-width:none}
   }
@@ -3494,11 +3494,11 @@ function renderHead(){
          действие смены, второе — то, что меняют сразу после него.
          Спрячь статус за вторым касанием, и его перестанут ставить
          вовсе. */
-      (c.channel_type === 'whatsapp' && callChannelOn(c.channel_id)
+      ((c.channel_type === 'whatsapp' || c.channel_type === 'telegram_user') && callChannelOn(c.channel_id)
         ? '<button class="ghost mini iq' +
           (CALL.id && CALL.last && CALL.last.conversationId === c.id ? ' live' : '') +
-          '" id="aCall" title="' + L('Подзвонити у WhatsApp') + '" aria-label="' +
-          L('Подзвонити у WhatsApp') + '"' + (CALL.busy || CALL.id ? ' disabled' : '') + '>' +
+          '" id="aCall" title="' + L('Подзвонити') + '" aria-label="' +
+          L('Подзвонити') + '"' + (CALL.busy || CALL.id ? ' disabled' : '') + '>' +
           icon('phone') + '</button>'
         : '') +
       '<div class="amore" id="aMore">' +
@@ -3891,7 +3891,10 @@ function loadThread(){
         return day + '<div class="note call" data-mid="' + m.id + '"><div class="nh">' +
           icon('phone') +
           (m.direction === 'in' ? L('<span>Дзвінок клієнта</span>') : L('<span>Дзвінок</span>')) +
-          (c.auto ? '<span>· </span><span>WhatsApp</span>' : '') +
+          (c.auto
+            ? '<span>· </span><span>' +
+              ((currentConv() || {}).channel_type === 'telegram_user' ? 'Telegram' : 'WhatsApp') + '</span>'
+            : '') +
           '<span>· </span>' + esc(how) + '<span>· </span>' + by +
           esc(clockTime(m.sent_at)) + '</div>' +
           (c.text ? esc(c.text) : '') + '</div>';
@@ -4388,16 +4391,88 @@ function saveCall(result){
  * нечем.
  */
 var CALL = { list:[], id:null, dir:null, pc:null, stream:null, muted:false, since:0, began:0,
-  answered:false, busy:false, ask:null, gone:{}, tick:null, ring:null, last:null, polling:false };
+  answered:false, busy:false, ask:null, gone:{}, tick:null, ring:null, last:null, polling:false,
+  tg:false, prov:null, ws:null, actx:null };
 
-/** Включены ли звонки хотя бы на одном номере (или на этом). */
+/**
+ * Включены ли звонки хотя бы на одном канале (или на этом).
+ *
+ * У WhatsApp Business их включают на номере. У номерного Telegram
+ * переключателя нет: звонки есть, если их умеет служба сессий, и про
+ * это кабинет спрашивает один раз при входе.
+ */
 function callChannelOn(channelId){
   for (var i = 0; i < CHANNELS.length; i++){
     var c = CHANNELS[i];
-    if (c.type === 'whatsapp' && c.status === 'active' && c.meta && c.meta.calling &&
-        (!channelId || c.id === channelId)) return true;
+    if (c.status !== 'active' || (channelId && c.id !== channelId)) continue;
+    if (c.type === 'whatsapp' && c.meta && c.meta.calling) return true;
+    if (c.type === 'telegram_user' && CALL.tg) return true;
   }
   return false;
+}
+
+/** Как канал звонка называется в карточке. */
+function callChName(c){ return c && c.provider === 'tg' ? 'Telegram' : 'WhatsApp' }
+
+/*
+ * Звук звонка Telegram.
+ *
+ * Здесь браузер не соединяется с собеседником сам: звонок держит
+ * сервер, а браузер отдаёт ему микрофон и получает голос собеседника
+ * кадрами по сокету — 10 мс, 48 кГц, моно, 16 бит. Кадры режет и
+ * проигрывает отдельный звуковой поток страницы: в основном они
+ * заикались бы на каждой перерисовке списка.
+ *
+ * Проигрыватель держит запас в 60 мс и не даёт очереди расти: если
+ * сеть вернула звук пачкой, лишнее выбрасывается, а не копится
+ * задержкой до конца разговора.
+ */
+var CALL_WORKLET = [
+  'class RzCap extends AudioWorkletProcessor{',
+  ' constructor(){super();this.b=new Int16Array(480);this.n=0}',
+  ' process(i){var c=i[0]&&i[0][0];if(!c)return true;',
+  '  for(var k=0;k<c.length;k++){var v=c[k]<-1?-1:c[k]>1?1:c[k];this.b[this.n++]=v<0?v*32768:v*32767;',
+  '   if(this.n===480){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}',
+  '  return true}}',
+  'registerProcessor("rz-cap",RzCap);',
+  'class RzPlay extends AudioWorkletProcessor{',
+  ' constructor(){super();this.q=[];this.o=0;this.len=0;this.go=false;var s=this;',
+  '  this.port.onmessage=function(e){var a=new Int16Array(e.data);s.q.push(a);s.len+=a.length;',
+  '   while(s.len>19200&&s.q.length>1){s.len-=s.q[0].length-s.o;s.q.shift();s.o=0}}}',
+  ' process(i,o){var out=o[0][0];if(!this.go){if(this.len<2880)return true;this.go=true}',
+  '  for(var k=0;k<out.length;k++){var a=this.q[0];if(!a){this.go=false;break}',
+  '   out[k]=a[this.o++]/32768;this.len--;if(this.o>=a.length){this.q.shift();this.o=0}}',
+  '  return true}}',
+  'registerProcessor("rz-play",RzPlay);'
+].join('');
+
+function callAudioOpen(id, stream){
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !window.AudioWorkletNode || !window.WebSocket) return Promise.reject(new Error('nomic'));
+  var ctx = new AC({ sampleRate: 48000 });
+  var url = URL.createObjectURL(new Blob([CALL_WORKLET], { type:'application/javascript' }));
+  var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/calls/audio');
+  ws.binaryType = 'arraybuffer';
+  CALL.ws = ws;
+  CALL.actx = ctx;
+  ws.onopen = function(){ ws.send(JSON.stringify({ token: TOKEN, callId: id })) };
+  return ctx.audioWorklet.addModule(url).then(function(){
+    URL.revokeObjectURL(url);
+    var src = ctx.createMediaStreamSource(stream);
+    var cap = new AudioWorkletNode(ctx, 'rz-cap');
+    var play = new AudioWorkletNode(ctx, 'rz-play', { numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1] });
+    // Съёмник ничего не играет, но браузер обсчитывает только то, что
+    // ведёт к выходу: поэтому он подключён через нулевую громкость.
+    var mute = ctx.createGain();
+    mute.gain.value = 0;
+    src.connect(cap);
+    cap.connect(mute);
+    mute.connect(ctx.destination);
+    play.connect(ctx.destination);
+    cap.port.onmessage = function(e){ if (ws.readyState === 1) ws.send(e.data) };
+    ws.onmessage = function(e){ if (typeof e.data !== 'string') play.port.postMessage(e.data, [e.data]) };
+    if (ctx.state === 'suspended' && ctx.resume) return ctx.resume();
+  });
 }
 
 function pollCalls(){
@@ -4427,6 +4502,13 @@ function callSync(){
     return;
   }
   CALL.last = me;
+  if (me.state === 'ended' && me.error){
+    // Чаще всего это приватность: собеседник запретил себе звонить.
+    callDrop(/PRIVACY/.test(me.error)
+      ? L('Співрозмовник заборонив дзвінки у налаштуваннях приватності')
+      : L('Не вдалося подзвонити: ') + me.error);
+    return;
+  }
   if (me.state === 'ended'){
     callDrop(CALL.dir === 'out' && !CALL.since
       ? (me.result === 'declined' ? L('Клієнт відхилив дзвінок') : L('Клієнт не відповів'))
@@ -4512,17 +4594,46 @@ function callFree(pc, stream){
   try { if (stream) stream.getTracks().forEach(function(t){ t.stop() }) } catch (e) {}
   var a = el('callAudio');
   if (a) a.srcObject = null;
+  try { if (CALL.ws) CALL.ws.close() } catch (e) {}
+  try { if (CALL.actx) CALL.actx.close() } catch (e) {}
+  CALL.ws = null;
+  CALL.actx = null;
 }
 
 function callAccept(id){
   if (CALL.busy || CALL.id) return;
   var c = null;
   CALL.list.forEach(function(x){ if (x.id === id) c = x });
-  if (!c || !c.offerSdp) return;
+  // У звонка Telegram предложения соединения нет: его держит сервер.
+  if (!c || (c.provider !== 'tg' && !c.offerSdp)) return;
   CALL.busy = id;
   callRing(false);
   paintCalls();
   var stream = null, pc = null;
+  if (c.provider === 'tg'){
+    // Звонок Telegram принимает сервер: от браузера — только звук.
+    callMedia().then(function(s){
+      stream = s;
+      return api('/calls/' + encodeURIComponent(id) + '/accept', { method:'POST', body:{} });
+    }).then(function(){ return callAudioOpen(id, stream) })
+      .then(function(){
+        CALL.id = id; CALL.dir = 'in'; CALL.prov = 'tg'; CALL.pc = null; CALL.stream = stream;
+        CALL.muted = false; CALL.since = 0; CALL.began = Date.now();
+        CALL.answered = true; CALL.busy = false; CALL.last = c;
+        paintCalls();
+        if (c.conversationId){ setView('chats'); openConv(c.conversationId) }
+      })
+      .catch(function(e){
+        CALL.busy = false;
+        callFree(null, stream);
+        var m = (e && e.message) || '';
+        if (m === 'call_taken' || m === 'call_gone' || m === 'call_not_found') CALL.gone[id] = 1;
+        else api('/calls/' + encodeURIComponent(id) + '/hangup', { method:'POST' }).catch(function(){});
+        toast(callWhy(e));
+        paintCalls();
+      });
+    return;
+  }
   callMedia().then(function(s){
     stream = s;
     // До ответа сервера микрофон молчит: Meta просит не слать звук,
@@ -4537,7 +4648,7 @@ function callAccept(id){
         { method:'POST', body:{ sdp: pc.localDescription.sdp } });
     })
     .then(function(){
-      CALL.id = id; CALL.dir = 'in'; CALL.pc = pc; CALL.stream = stream;
+      CALL.id = id; CALL.dir = 'in'; CALL.prov = 'wa'; CALL.pc = pc; CALL.stream = stream;
       CALL.muted = false; CALL.since = Date.now(); CALL.began = Date.now();
       CALL.answered = true; CALL.busy = false; CALL.last = c;
       stream.getAudioTracks().forEach(function(t){ t.enabled = true });
@@ -4595,6 +4706,31 @@ function callStart(convId){
 
 function callDial(c){
   var stream = null, pc = null;
+  if (c.channel_type === 'telegram_user'){
+    var tid = null;
+    return callMedia().then(function(s){
+      stream = s;
+      return api('/conversations/' + c.id + '/call', { method:'POST', body:{} });
+    }).then(function(d){ tid = d.id; return callAudioOpen(d.id, stream) })
+      .then(function(){
+        CALL.id = tid; CALL.dir = 'out'; CALL.prov = 'tg'; CALL.pc = null; CALL.stream = stream;
+        CALL.muted = false; CALL.since = 0; CALL.began = Date.now();
+        CALL.answered = true; CALL.busy = false;
+        CALL.last = { id:tid, provider:'tg', direction:'out', state:'dialing', name:c.display_name,
+          phone:c.phone_e164, contactId:c.contact_id, conversationId:c.id };
+        renderHead();
+        paintCalls();
+        pollCalls();
+      })
+      .catch(function(e){
+        CALL.busy = false;
+        callFree(null, stream);
+        if (tid) api('/calls/' + encodeURIComponent(tid) + '/hangup', { method:'POST' }).catch(function(){});
+        toast(callWhy(e));
+        renderHead();
+        paintCalls();
+      });
+  }
   return callMedia().then(function(s){
     stream = s;
     pc = callPeer(s, true);
@@ -4606,7 +4742,7 @@ function callDial(c){
         { method:'POST', body:{ sdp: pc.localDescription.sdp } });
     })
     .then(function(d){
-      CALL.id = d.id; CALL.dir = 'out'; CALL.pc = pc; CALL.stream = stream;
+      CALL.id = d.id; CALL.dir = 'out'; CALL.prov = 'wa'; CALL.pc = pc; CALL.stream = stream;
       CALL.muted = false; CALL.since = 0; CALL.began = Date.now();
       CALL.answered = false; CALL.busy = false;
       CALL.last = { id:d.id, direction:'out', state:'dialing', name:c.display_name,
@@ -4638,7 +4774,7 @@ function callDrop(text){
   var conv = CALL.last && CALL.last.conversationId;
   callFree(CALL.pc, CALL.stream);
   if (CALL.id) CALL.gone[CALL.id] = 1;
-  CALL.id = null; CALL.dir = null; CALL.pc = null; CALL.stream = null;
+  CALL.id = null; CALL.dir = null; CALL.prov = null; CALL.pc = null; CALL.stream = null;
   CALL.since = 0; CALL.last = null; CALL.muted = false; CALL.answered = false;
   callLive(false);
   if (text) toast(text);
@@ -4731,7 +4867,7 @@ function callAskSend(yes){
 
 function callWho(c){
   return '<div class="cw">' +
-    chAvatar('whatsapp', c.contactId, c.name || c.phone) +
+    chAvatar(c.provider === 'tg' ? 'telegram_user' : 'whatsapp', c.contactId, c.name || c.phone) +
     '<div class="cn"><b>' + esc(c.name || c.phone || L('Без імені')) + '</b>';
 }
 
@@ -4754,7 +4890,8 @@ function paintCalls(){
   if (CALL.id && CALL.last){
     var m = CALL.last;
     var talking = Boolean(CALL.since);
-    var sub = talking ? L('Розмова · WhatsApp')
+    var sub = talking ? L('Розмова') + ' · ' + callChName(m)
+      : CALL.dir === 'in' ? L('Зʼєднуємо…')
       : m.remoteRinging ? L('Йдуть гудки…') : L('Дзвонимо…');
     key += 'me:' + CALL.id + ':' + (talking ? 1 : 0) + ':' + (m.remoteRinging ? 1 : 0) + ':' + (CALL.muted ? 1 : 0) + '|';
     html += '<div class="callc">' + callWho(m) + '<span>' + esc(sub) + '</span></div>' +
@@ -4776,7 +4913,7 @@ function paintCalls(){
     if (!wait && !CALL.id) ringing = true;
     key += 'in:' + c.id + ':' + (wait ? 1 : 0) + ':' + (CALL.id ? 1 : 0) + '|';
     html += '<div class="callc' + (wait ? '' : ' ring') + '">' + callWho(c) +
-      '<span>' + esc(wait ? L('Зʼєднуємо…') : L('Вхідний дзвінок · WhatsApp')) + '</span></div></div>' +
+      '<span>' + esc(wait ? L('Зʼєднуємо…') : L('Вхідний дзвінок') + ' · ' + callChName(c)) + '</span></div></div>' +
       '<div class="cb">' +
       '<button class="no" data-cno="' + esc(c.id) + '"' + (wait ? ' disabled' : '') + '>' +
         esc(L('Відхилити')) + '</button>' +
@@ -15254,6 +15391,8 @@ function start(){
      уходит только когда хотя бы на одном номере звонки включены. */
   setInterval(pollCalls, 2000);
   setTimeout(pollCalls, 1200);
+  api('/calls/caps').then(function(d){ CALL.tg = Boolean(d && d.telegram); if (current) renderHead() })
+    .catch(function(){});
 }
 
 /**

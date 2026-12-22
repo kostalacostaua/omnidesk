@@ -367,6 +367,8 @@ export const waCallIndexKey = (tenantId: string): string => 'wacalls:' + tenantI
  */
 export interface WaCallState {
   id?: string;
+  /** Чей звонок: 'tg' — Telegram; пусто — WhatsApp Business. От этого зависит, как браузер берёт звук. */
+  provider?: string;
   tenantId?: string;
   channelId?: string;
   conversationId?: string;
@@ -460,3 +462,22 @@ export async function listWaCalls(redis: CallRedis, tenantId: string): Promise<W
   if (dead.length) await redis.zrem(waCallIndexKey(tenantId), ...dead);
   return out;
 }
+
+// ───────────────────────── звонки Telegram ─────────────────────────
+
+/*
+ * У Telegram звонок держит служба сессий, а не браузер: ей кабинет
+ * шлёт команды, и через неё же идёт звук. Имена каналов Redis лежат
+ * здесь, потому что ими пользуются двое — api и служба сессий.
+ */
+
+/** Команды кабинета: принять, отклонить, положить трубку, позвонить. */
+export const TG_CALL_CMD = 'tgcalls:cmd';
+/** Отметка «звонки Telegram работают»: её держит служба сессий, пока жива. */
+export const TG_CALLS_ON = 'tgcalls:on';
+/** Звук оператора к собеседнику: кадры по 10 мс, 48 кГц, моно, 16 бит. */
+export const tgMicChannel = (callId: string): string => 'tgcall:' + callId + ':mic';
+/** Звук собеседника к оператору, в том же виде. */
+export const tgSpkChannel = (callId: string): string => 'tgcall:' + callId + ':spk';
+/** Один кадр звука в байтах. */
+export const TG_FRAME_BYTES = 960;

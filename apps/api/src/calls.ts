@@ -1,7 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
+import { randomUUID } from 'node:crypto';
+import { WebSocketServer, type WebSocket } from 'ws';
 import {
   MetaApiError,
+  TG_CALLS_ON,
+  TG_CALL_CMD,
+  TG_FRAME_BYTES,
+  tgMicChannel,
+  tgSpkChannel,
   decryptJson,
   graphGet,
   graphPost,
@@ -38,6 +45,12 @@ import { channelScope } from './scope.js';
  * звонка этого хватает: у оператора на ответ 30–60 секунд, а опрос
  * идёт раз в две. Запрос дешёвый — одно чтение из Redis, в базу он
  * ходит только когда звонок действительно есть.
+ *
+ * Звонки Telegram устроены иначе, и это видно по коду. Официального
+ * пути для них нет: звонок держит служба сессий, а не браузер. Ей мы
+ * шлём команды (принять, отклонить, позвонить) через Redis, а звук
+ * оператора и собеседника идёт через нас сокетом — кадрами по 10 мс.
+ * Состояние звонка лежит в том же хеше, поле provider = 'tg'.
  *
  * Чего здесь нет и что стоит знать заранее:
  *  — своего медиасервера и TURN. Если сеть оператора не выпускает
@@ -118,7 +131,7 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
       }>(
         `SELECT c.id, c.channel_id, ch.type AS channel_type, c.contact_id,
                 (SELECT ci.external_id FROM contact_identities ci
-                  WHERE ci.contact_id = c.contact_id AND ci.channel_type = 'whatsapp'
+                  WHERE ci.contact_id = c.contact_id AND ci.channel_type = ch.type
                   LIMIT 1) AS peer,
                 ct.display_name AS name
            FROM conversations c
@@ -164,6 +177,36 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     return channel ? { state, channel } : null;
   }
 
+  /** Виден ли человеку канал — любой, не только WhatsApp. */
+  async function channelSeen(auth: Auth, channelId: string): Promise<boolean> {
+    if (!/^[0-9a-f-]{36}$/i.test(channelId)) return false;
+    return withTenant(pool, auth.tenantId, async (db) => {
+      const { rows } = await db.query(
+        `SELECT 1 FROM channels c WHERE c.id = $1 AND ${channelScope('c.id', '$2')}`,
+        [channelId, auth.userId],
+      );
+      return rows.length > 0;
+    });
+  }
+
+  /** Звонок Telegram по идентификатору — свой и в видимом канале. */
+  async function ownTgCall(auth: Auth, callId: string): Promise<WaCallState | null> {
+    if (!/^[A-Za-z0-9._=:-]{6,200}$/.test(callId)) return null;
+    const state = await readWaCall(redis, callId);
+    if (!state || state.provider !== 'tg' || state.tenantId !== auth.tenantId || !state.channelId) return null;
+    return (await channelSeen(auth, state.channelId)) ? state : null;
+  }
+
+  const tgOn = async (): Promise<boolean> => (await deps.redis.get(TG_CALLS_ON)) === '1';
+  const tgCmd = (cmd: Record<string, unknown>) => deps.redis.publish(TG_CALL_CMD, JSON.stringify(cmd));
+
+  /** Работают ли звонки Telegram: кабинет спрашивает один раз при входе. */
+  app.get('/calls/caps', async (req, reply) => {
+    const auth = requireAuth(req);
+    if (!auth) return reply.code(401).send(auth401);
+    return { telegram: await tgOn() };
+  });
+
   // ───────────────────────── что сейчас звонит ─────────────────────────
 
   app.get('/calls', async (req, reply) => {
@@ -204,6 +247,8 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
           const mine = c.userId === auth.userId;
           return {
             id: c.id,
+            provider: c.provider === 'tg' ? 'tg' : 'wa',
+            error: c.state === 'ended' && mine ? c.error ?? null : null,
             direction: c.direction === 'out' ? 'out' : 'in',
             state: c.state,
             channelId: c.channelId,
@@ -233,6 +278,20 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     async (req, reply) => {
       const auth = requireAuth(req);
       if (!auth) return reply.code(401).send(auth401);
+
+      // Звонок Telegram принимает служба сессий: браузеру нечего
+      // описывать, он только отдаст и получит звук.
+      const tgCall = await ownTgCall(auth, req.params.id);
+      if (tgCall) {
+        if (tgCall.direction === 'out' || tgCall.state !== 'ringing') {
+          return reply.code(409).send({ error: 'call_gone' });
+        }
+        const taken = await deps.redis.set(waCallLockKey(req.params.id), auth.userId, 'EX', 90, 'NX');
+        if (!taken) return reply.code(409).send({ error: 'call_taken' });
+        await patchWaCall(redis, req.params.id, { userId: auth.userId, userName: await userName(auth) });
+        await tgCmd({ op: 'accept', callId: req.params.id, userId: auth.userId });
+        return { ok: true, provider: 'tg' };
+      }
 
       const sdp = req.body?.sdp;
       if (!looksLikeSdp(sdp)) return reply.code(400).send({ error: 'bad_sdp' });
@@ -280,6 +339,14 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     const auth = requireAuth(req);
     if (!auth) return reply.code(401).send(auth401);
 
+    const tgCall = await ownTgCall(auth, req.params.id);
+    if (tgCall) {
+      if (tgCall.state !== 'ringing') return reply.code(409).send({ error: 'call_gone' });
+      await patchWaCall(redis, req.params.id, { rejected: '1', userId: auth.userId, userName: await userName(auth) });
+      await tgCmd({ op: 'reject', callId: req.params.id });
+      return { ok: true };
+    }
+
     const own = await ownCall(auth, req.params.id);
     if (!own) return reply.code(404).send({ error: 'call_not_found' });
     if (own.state.state !== 'ringing') return reply.code(409).send({ error: 'call_gone' });
@@ -303,6 +370,12 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
   app.post<{ Params: { id: string } }>('/calls/:id/hangup', async (req, reply) => {
     const auth = requireAuth(req);
     if (!auth) return reply.code(401).send(auth401);
+
+    const tgCall = await ownTgCall(auth, req.params.id);
+    if (tgCall) {
+      if (tgCall.state !== 'ended') await tgCmd({ op: 'hangup', callId: req.params.id });
+      return { ok: true };
+    }
 
     const own = await ownCall(auth, req.params.id);
     if (!own) return reply.code(404).send({ error: 'call_not_found' });
@@ -331,11 +404,34 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
       const auth = requireAuth(req);
       if (!auth) return reply.code(401).send(auth401);
 
+      const conv = await waConversation(auth, req.params.id);
+      if (!conv) return reply.code(404).send({ error: 'conversation_not_found' });
+
+      if (conv.channel_type === 'telegram_user') {
+        // Собеседник, которому пишем первыми, может быть известен только
+        // по номеру — тогда у него ещё нет идентификатора Telegram, и
+        // позвонить ему нельзя, пока он не ответит в переписке.
+        if (!conv.peer || !/^[0-9]+$/.test(conv.peer) || !(await tgOn())) {
+          return reply.code(400).send({ error: 'not_callable' });
+        }
+        const callId = 'tg.out.' + randomUUID();
+        const name = await userName(auth);
+        await patchWaCall(redis, callId, {
+          id: callId, provider: 'tg', tenantId: auth.tenantId, channelId: conv.channel_id,
+          conversationId: conv.id, contactId: conv.contact_id, direction: 'out', peer: conv.peer,
+          ...(conv.name ? { peerName: conv.name } : {}),
+          state: 'dialing', userId: auth.userId, userName: name, startedAt: String(Date.now()),
+        }, { tenantId: auth.tenantId });
+        await tgCmd({
+          op: 'start', callId, channelId: conv.channel_id, peer: conv.peer,
+          userId: auth.userId, conversationId: conv.id, ...(conv.name ? { peerName: conv.name } : {}),
+        });
+        return { id: callId, provider: 'tg' };
+      }
+
       const sdp = req.body?.sdp;
       if (!looksLikeSdp(sdp)) return reply.code(400).send({ error: 'bad_sdp' });
 
-      const conv = await waConversation(auth, req.params.id);
-      if (!conv) return reply.code(404).send({ error: 'conversation_not_found' });
       if (conv.channel_type !== 'whatsapp' || !conv.peer) {
         return reply.code(400).send({ error: 'not_callable' });
       }
@@ -389,6 +485,12 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
 
     const conv = await waConversation(auth, req.params.id);
     if (!conv) return reply.code(404).send({ error: 'conversation_not_found' });
+    // У Telegram согласия заранее не спрашивают: запрещены ли звонки,
+    // решают настройки приватности собеседника, и узнаётся это на звонке.
+    if (conv.channel_type === 'telegram_user') {
+      const can = Boolean(conv.peer) && /^[0-9]+$/.test(conv.peer ?? '') && (await tgOn());
+      return { callable: can, provider: 'tg', granted: true, canCall: can, canAsk: false, expiresAt: null };
+    }
     if (conv.channel_type !== 'whatsapp' || !conv.peer) return { callable: false };
     const channel = await waChannel(auth, conv.channel_id);
     if (!channel) return { callable: false };
@@ -529,6 +631,75 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
       return { enabled };
     },
   );
+
+  // ───────────────────────── звук звонка Telegram ─────────────────────────
+
+  /**
+   * Сокет, по которому браузер оператора отдаёт и получает звук.
+   *
+   * Первым сообщением браузер называет себя и звонок: заголовков у
+   * сокета в браузере нет, а класть токен в адрес — значит оставить
+   * его в логах. До этого сообщения сокет ничего не передаёт, и на
+   * него даётся пять секунд.
+   *
+   * Слушать звонок может только тот, кто его принял или набрал: звук
+   * собеседника — не для всей компании.
+   */
+  const sockets = new Map<string, WebSocket>();
+  let spk: Redis | null = null;
+  const listenSpk = (): void => {
+    if (spk) return;
+    spk = deps.redis.duplicate();
+    spk.on('pmessageBuffer', (_pattern: Buffer, channel: Buffer, message: Buffer) => {
+      const name = channel.toString();
+      const ws = sockets.get(name.slice('tgcall:'.length, name.length - ':spk'.length));
+      // Отставший браузер не должен копить звук в памяти сервера:
+      // лучше потерять кадр, чем отдать его через две секунды.
+      if (ws && ws.readyState === 1 && ws.bufferedAmount < 128 * 1024) ws.send(message, { binary: true });
+    });
+    void spk.psubscribe(tgSpkChannel('*')).catch(() => undefined);
+  };
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+  app.server.on('upgrade', (req, socket, head) => {
+    if ((req.url ?? '').split('?')[0] !== '/calls/audio') { socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      let callId = '';
+      const hello = setTimeout(() => ws.close(4001, 'hello timeout'), 5000);
+      ws.on('message', (data, isBinary) => {
+        if (!callId) {
+          if (isBinary) { ws.close(4002, 'hello expected'); return; }
+          void (async () => {
+            let msg: { token?: string; callId?: string } = {};
+            try { msg = JSON.parse(String(data)) as typeof msg; } catch { /* ниже */ }
+            const auth = requireAuth({ headers: { authorization: 'Bearer ' + String(msg.token ?? '') } });
+            const state = auth ? await ownTgCall(auth, String(msg.callId ?? '')) : null;
+            if (!auth || !state || state.userId !== auth.userId || state.state === 'ended') {
+              ws.close(4003, 'forbidden');
+              return;
+            }
+            clearTimeout(hello);
+            callId = String(msg.callId);
+            sockets.get(callId)?.close(4004, 'replaced');
+            sockets.set(callId, ws);
+            listenSpk();
+          })().catch(() => ws.close(4003, 'forbidden'));
+          return;
+        }
+        if (!isBinary) return;
+        const buf = data as Buffer;
+        // Ровно кадры, и не больше десяти за раз: всё остальное — не звук.
+        if (!buf.length || buf.length % TG_FRAME_BYTES !== 0 || buf.length > TG_FRAME_BYTES * 10) return;
+        void deps.redis.publish(tgMicChannel(callId), buf).catch(() => undefined);
+      });
+      const bye = (): void => {
+        clearTimeout(hello);
+        if (callId && sockets.get(callId) === ws) sockets.delete(callId);
+      };
+      ws.on('close', bye);
+      ws.on('error', bye);
+    });
+  });
 
   async function remember(auth: Auth, channelId: string, enabled: boolean): Promise<void> {
     await withTenant(pool, auth.tenantId, async (db) => {

@@ -8,6 +8,7 @@ import events from 'telegram/events/index.js';
 import uploads from 'telegram/client/uploads.js';
 import type { NewMessageEvent } from 'telegram/events/NewMessage.js';
 import { startWa } from './wa.js';
+import { startTgCalls, type CallSession } from './tg-calls.js';
 import {
   QUEUE_INBOUND,
   QUEUE_MTPROTO_LOGIN,
@@ -97,6 +98,40 @@ interface Live {
 }
 
 const live = new Map<string, Live>();
+
+/**
+ * Личные звонки Telegram.
+ *
+ * Выключены, пока не задана TG_CALLS=1: за ними стоит нативная
+ * библиотека, и её сбой уронил бы процесс вместе с сессиями WhatsApp.
+ * Без переменной она не загружается вовсе.
+ */
+const callsSub = process.env['TG_CALLS'] === '1'
+  ? new Redis(REDIS_URL, { maxRetriesPerRequest: null, family: 0 })
+  : null;
+const tgCalls = callsSub
+  ? startTgCalls({
+      redis: connection,
+      sub: callsSub,
+      pool,
+      log,
+      session: (channelId) => live.get(channelId) as CallSession | undefined,
+      resolveUser: async (session, peerId) => {
+        const hash = await withTenant(pool, session.tenantId, async (db) => {
+          const { rows } = await db.query<{ hash: string | null }>(
+            `SELECT raw_profile->>'accessHash' AS hash FROM contact_identities
+              WHERE tenant_id = $1 AND channel_type = 'telegram_user' AND external_id = $2
+              LIMIT 1`,
+            [session.tenantId, peerId],
+          );
+          return rows[0]?.hash ?? null;
+        });
+        return hash
+          ? new Api.InputUser({ userId: bigInt(peerId), accessHash: bigInt(hash) })
+          : peerId;
+      },
+    })
+  : null;
 const starting = new Set<string>();
 
 function newClient(session: string): Client {
@@ -137,6 +172,7 @@ async function stopSession(channelId: string): Promise<void> {
   const l = live.get(channelId);
   if (!l) return;
   live.delete(channelId);
+  tgCalls?.detach(channelId);
   await l.client.destroy().catch(() => undefined);
   log('info', 'Сессия остановлена', { channelId });
 }
@@ -184,6 +220,7 @@ async function startSession(channelId: string, tenantId: string): Promise<void> 
   await client.getDialogs({ limit: 100 }).catch(() => undefined);
 
   live.set(channelId, l);
+  tgCalls?.attach(l as unknown as CallSession);
   log('info', 'Сессия запущена', { channelId });
 }
 
@@ -856,9 +893,10 @@ log('info', 'Сервис сессий запущен');
 async function shutdown(): Promise<void> {
   log('info', 'Остановка сервиса сессий');
   if (timer) clearTimeout(timer);
-  await Promise.allSettled([sendWorker.close(), loginWorker.close(), wa.stop()]);
+  await Promise.allSettled([sendWorker.close(), loginWorker.close(), wa.stop(), tgCalls?.stop()]);
   for (const id of [...live.keys()]) await stopSession(id);
   await pool.end().catch(() => undefined);
+  await callsSub?.quit().catch(() => undefined);
   await connection.quit().catch(() => undefined);
   process.exit(0);
 }

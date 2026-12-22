@@ -15,6 +15,11 @@ RUN npx tsc --build apps/sessions
 # Оставляем только production-зависимости
 RUN npm prune --omit=dev
 
+# Библиотека звонков Telegram приезжает двумя сборками — под glibc и
+# под musl, по сто мегабайт каждая. В этом образе (alpine) работает
+# только вторая; первую убираем, чтобы не возить её с каждым деплоем.
+RUN rm -rf node_modules/@ntgcalls/linux-x64
+
 FROM node:22-alpine AS runtime
 WORKDIR /app
 

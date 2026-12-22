@@ -13,6 +13,7 @@ const API = readFileSync(new URL('../src/calls.ts', import.meta.url), 'utf8');
 const MAIN = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const UI = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8');
 const WORKER = readFileSync(new URL('../../workers/src/main.ts', import.meta.url), 'utf8');
+const LOG = readFileSync(new URL('../../../packages/core/src/call-log.ts', import.meta.url), 'utf8');
 
 const route = (marker: string): string => {
   const from = API.indexOf(marker);
@@ -94,7 +95,7 @@ describe('что уходит в Meta', () => {
   // Токен читается в одном месте и дальше ходит только параметром
   // запроса в Meta: ни в ответ кабинету, ни в лог он попасть не может.
   it('токен канала уходит только в Meta', () => {
-    const lines = API.split('\n').filter((l) => /[.]token\b/.test(l));
+    const lines = API.split('\n').filter((l) => /channel[.]token\b/.test(l));
     expect(lines.length).toBeGreaterThan(5);
     for (const l of lines) expect(l, l.trim()).toContain('access_token: ');
     expect(API.match(/pageToken/g)).toHaveLength(3);
@@ -109,19 +110,18 @@ describe('воркер', () => {
   });
 
   it('отметка в ленте пишется один раз, сколько бы раз Meta ни повторила вебхук', () => {
-    const at = WORKER.indexOf('async function handleWaCall');
-    const fn = WORKER.slice(at);
-    expect(fn).toContain("'note', 'call'");
-    expect(fn).toContain('ON CONFLICT (tenant_id, channel_id, external_id)');
-    expect(fn).toContain('DO NOTHING');
+    expect(WORKER.slice(WORKER.indexOf('async function handleWaCall'))).toContain('writeCallLog(db, {');
+    expect(LOG).toContain("'note', 'call'");
+    expect(LOG).toContain('ON CONFLICT (tenant_id, channel_id, external_id)');
+    expect(LOG).toContain('DO NOTHING');
     // Счётчик непрочитанного двигается только если отметка действительно вставлена.
-    expect(fn.indexOf('if (rowCount)')).toBeGreaterThan(fn.indexOf('DO NOTHING'));
+    expect(LOG.indexOf('if (!rowCount) return false;')).toBeGreaterThan(LOG.indexOf('DO NOTHING'));
+    expect(LOG.indexOf('unread_count = unread_count')).toBeGreaterThan(LOG.indexOf('if (!rowCount) return false;'));
   });
 
   // Открывает ли звонок окно переписки, Meta не говорит: не обещаем.
   it('звонок не открывает окно ответа', () => {
-    const at = WORKER.indexOf('async function ensureCallConversation');
-    const fn = WORKER.slice(at, WORKER.indexOf('async function handleWaCall'));
+    const fn = LOG.slice(LOG.indexOf('export async function ensureCallConversation'), LOG.indexOf('export interface CallLogEntry'));
     expect(fn).not.toContain('computeResponseWindow');
     expect(fn).toContain('SET last_message_at');
     expect(fn).not.toMatch(/DO UPDATE[\s\S]*window_expires_at\s*=/);
@@ -131,8 +131,11 @@ describe('воркер', () => {
 describe('кабинет', () => {
   it('микрофон включается только по нажатию', () => {
     const calls = UI.match(/callMedia\(\)/g) ?? [];
-    // Определение и два места: «принять» и «набрать».
-    expect(calls).toHaveLength(3);
+    // Определение и четыре места: «принять» и «набрать», у WhatsApp и у Telegram.
+    expect(calls).toHaveLength(5);
+    const outside = UI.replace(/function callAccept\(id\)\{[\s\S]*?\nfunction callReject/, '')
+      .replace(/function callDial\(c\)\{[\s\S]*?\nfunction callHangup/, '');
+    expect(outside.match(/callMedia\(\)/g)).toHaveLength(1);
     expect(UI).toContain('function callAccept(id){');
     expect(UI).toContain('function callDial(c){');
     const poll = UI.slice(UI.indexOf('function pollCalls(){'), UI.indexOf('function callSync(){'));

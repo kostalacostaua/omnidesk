@@ -100,6 +100,8 @@ import {
   type HookEvent,
   type WebhookJob,
   extractWaCalls,
+  ensureCallConversation as ensureCallConversationIn,
+  writeCallLog,
   patchWaCall,
   readWaCall,
   waCallResult,
@@ -1112,17 +1114,12 @@ async function handleInbound(job: InboundJob): Promise<void> {
 }
 
 /**
- * Контакт и диалог для звонка.
+ * Контакт и диалог для звонка WhatsApp.
  *
  * Клиент может позвонить, ни разу не написав: кнопка звонка стоит у
  * него в профиле компании. Тогда диалога ещё нет, а оператору нужно
  * где-то увидеть, кто звонит, и куда-то записать, что звонок был.
  * Заводим то же, что завело бы первое сообщение, — но без сообщения.
- *
- * Окно ответа не трогаем. Открывает ли звонок суточное окно для
- * переписки, в документации Meta не сказано, и обещать оператору
- * «можно писать» на догадке нельзя: у нового диалога окно закрыто,
- * у существующего остаётся каким было.
  */
 async function ensureCallConversation(
   tenantId: string,
@@ -1131,44 +1128,11 @@ async function ensureCallConversation(
   name: string | undefined,
   at: Date,
 ): Promise<{ conversationId: string; contactId: string }> {
-  return withTenant(pool, tenantId, async (db) => {
-    const { rows: known } = await db.query<{ contact_id: string }>(
-      `SELECT contact_id FROM contact_identities
-        WHERE tenant_id = $1 AND channel_type = 'whatsapp' AND external_id = $2
-        LIMIT 1`,
-      [tenantId, peer],
-    );
-    let contactId = known[0]?.contact_id;
-
-    if (!contactId) {
-      const { rows } = await db.query<{ id: string }>(
-        `INSERT INTO contacts (tenant_id, display_name, phone_e164)
-         VALUES ($1, $2, $3) RETURNING id`,
-        [tenantId, name ?? null, '+' + peer],
-      );
-      const { rows: linked } = await db.query<{ contact_id: string }>(
-        `INSERT INTO contact_identities (tenant_id, contact_id, channel_type, external_id, raw_profile)
-         VALUES ($1, $2, 'whatsapp', $3, $4)
-         ON CONFLICT (tenant_id, channel_type, external_id) DO UPDATE
-           SET raw_profile = contact_identities.raw_profile
-         RETURNING contact_id`,
-        [tenantId, rows[0]!.id, peer, JSON.stringify({ name, phone: '+' + peer })],
-      );
-      contactId = linked[0]!.contact_id;
-    }
-
-    const { rows: conv } = await db.query<{ id: string }>(
-      `INSERT INTO conversations
-         (tenant_id, channel_id, contact_id, status,
-          window_expires_at, window_type, last_message_at, unread_count)
-       VALUES ($1, $2, $3, 'open', $4, 'standard', $4, 0)
-       ON CONFLICT (tenant_id, channel_id, contact_id) DO UPDATE
-         SET last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at)
-       RETURNING id`,
-      [tenantId, channelId, contactId, at],
-    );
-    return { conversationId: conv[0]!.id, contactId };
-  });
+  return withTenant(pool, tenantId, (db) =>
+    ensureCallConversationIn(db, {
+      tenantId, channelId, channelType: 'whatsapp', peer, name, phone: '+' + peer, at,
+    }),
+  );
 }
 
 /**
@@ -1264,46 +1228,12 @@ async function handleWaCall(channel: ChannelRow, ev: WaCallEvent): Promise<void>
   });
 
   if (conversationId) {
-    const missed = direction === 'in' && result !== 'answered';
-    await withTenant(pool, tenantId, async (db) => {
-      const { rowCount } = await db.query(
-        `INSERT INTO messages
-           (tenant_id, conversation_id, channel_id, external_id, direction, sender_type,
-            sender_user_id, content, status, kind, sent_at)
-         SELECT c.tenant_id, c.id, c.channel_id, $2, $3, $4, $5::uuid,
-                jsonb_build_object('result', $6::text, 'seconds', $7::int, 'auto', true),
-                'note', 'call', $8
-           FROM conversations c
-          WHERE c.id = $1
-         ON CONFLICT (tenant_id, channel_id, external_id)
-           WHERE external_id IS NOT NULL
-           DO NOTHING`,
-        [
-          conversationId,
-          ev.callId,
-          direction,
-          direction === 'in' ? 'customer' : 'agent',
-          st.userId || null,
-          result,
-          seconds > 0 ? Math.min(seconds, 4 * 60 * 60) : null,
-          ev.at,
-        ],
-      );
-      // Пропущенный звонок — это обращение, на которое не ответили:
-      // диалог поднимается в списке и получает счётчик, как от
-      // сообщения. Состоявшийся разговор счётчик не трогает — его
-      // оператор сам и вёл.
-      if (rowCount) {
-        await db.query(
-          `UPDATE conversations
-              SET last_message_at = GREATEST(last_message_at, $2),
-                  unread_count = unread_count + $3::int,
-                  status = CASE WHEN $3::int = 1 AND status = 'resolved' THEN 'open' ELSE status END
-            WHERE id = $1`,
-          [conversationId, ev.at, missed ? 1 : 0],
-        );
-      }
-    });
+    await withTenant(pool, tenantId, (db) =>
+      writeCallLog(db, {
+        conversationId, callId: ev.callId, direction, result, seconds,
+        userId: st.userId ?? null, at: ev.at,
+      }),
+    );
   }
 
   await patchWaCall(connection, ev.callId, {
