@@ -157,6 +157,9 @@ interface Call {
   /** Обмен ключами со стороны звонящего уже сделан (исходящий). */
   keysDone?: boolean;
   connecting?: boolean;
+  /** Кадров по 10 мс: голос собеседника к оператору и голос оператора к собеседнику. */
+  spkFrames: number;
+  micFrames: number;
 }
 
 export interface TgCalls {
@@ -226,6 +229,7 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
       const buf = frames.length === 1
         ? Buffer.from(frames[0]!.data)
         : Buffer.concat(frames.map((f) => Buffer.from(f.data)));
+      c.spkFrames += Math.floor(buf.length / FRAME_BYTES);
       void deps.redis.publish(tgSpkChannel(c.id), buf).catch(() => undefined);
     });
     inst.onConnectionChange((_id, info) => {
@@ -363,6 +367,8 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
     }
     log('info', 'Звонок Telegram завершён', {
       callId: c.id, channelId: c.session.channelId, direction: c.direction, result, seconds,
+      // Был ли в разговоре звук: сколько его ушло оператору и пришло от него.
+      spkFrames: c.spkFrames, micFrames: c.micFrames,
       ...(wasRinging ? { unanswered: true } : {}),
     });
   }
@@ -394,7 +400,7 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
       session, direction: 'in', peer, key: BigInt(peer),
       phoneCallId, accessHash: long(r['accessHash']),
       gAHash: Buffer.from(r['gAHash'] as Buffer),
-      state: 'ringing', startedAt: Date.now(), pending: [],
+      state: 'ringing', startedAt: Date.now(), pending: [], spkFrames: 0, micFrames: 0,
     };
     // Один собеседник — один звонок: второй вызов от него же, пока
     // первый не кончился, библиотека различить не сможет.
@@ -532,7 +538,7 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
     }
     const c: Call = {
       id: cmd.callId, session, direction: 'out', peer: cmd.peer, key: BigInt(cmd.peer),
-      state: 'dialing', startedAt: Date.now(), pending: [],
+      state: 'dialing', startedAt: Date.now(), pending: [], spkFrames: 0, micFrames: 0,
       ...(cmd.peerName ? { peerName: cmd.peerName } : {}),
       ...(cmd.userId ? { operatorId: cmd.userId } : {}),
       ...(cmd.conversationId ? { conversationId: cmd.conversationId } : {}),
@@ -572,6 +578,7 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
   function onMic(c: Call, data: Buffer): void {
     if (!c.ntg || c.state !== 'active') return;
     for (let at = 0; at + FRAME_BYTES <= data.length; at += FRAME_BYTES) {
+      c.micFrames += 1;
       void c.ntg.sendExternalFrame(
         c.key,
         ntg.StreamDevice.MICROPHONE,

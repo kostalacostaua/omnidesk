@@ -2647,6 +2647,30 @@ export const INBOX_HTML = `<!DOCTYPE html>
     .callc.ring .cw .avwrap{animation:none;box-shadow:0 0 0 3px rgba(37,193,101,.45)}
   }
   .callc .cnote{font-size:13px;line-height:1.45;color:var(--t2);margin-top:4px}
+  .callc .clv{height:4px;border-radius:999px;background:var(--panel2);overflow:hidden;margin-top:-4px}
+  .callc .clv i{display:block;height:100%;width:0;border-radius:999px;background:var(--grad);
+    transition:width .14s linear}
+  .callc .cwarn{font-size:12.5px;line-height:1.4;color:var(--crit);margin-top:-6px}
+  .calls-f{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .calls-f button{height:34px;padding:0 16px;border:0;border-radius:999px;background:var(--panel2);
+    color:var(--t2);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+  .calls-f button.on{background:var(--t1);color:var(--panel)}
+  .calls-t{min-width:820px}
+  .calls-t td{vertical-align:middle}
+  .calls-t .cwhen span,.calls-t .cwho b,.calls-t .cwho span{white-space:nowrap}
+  .calls-t tbody tr{cursor:pointer}
+  .calls-t tbody tr:hover td{background:var(--panel2)}
+  .calls-t .cwho{display:flex;align-items:center;gap:10px;min-width:0}
+  .calls-t .cwho b{display:block;font-weight:600;color:var(--t1)}
+  .calls-t .cwho span{display:block;font-size:12px;color:var(--t3)}
+  .calls-t .cres{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .calls-t .cres svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;
+    stroke-linecap:round;stroke-linejoin:round}
+  .calls-t .cres.bad{color:var(--crit);font-weight:600}
+  .calls-t .cdir{display:block;font-size:12px;color:var(--t3)}
+  .calls-t .cwhen b{display:block;font-weight:600;color:var(--t1);white-space:nowrap}
+  .calls-t .cwhen span{display:block;font-size:12px;color:var(--t3)}
+  .calls-more{display:flex;justify-content:center;margin-top:14px}
   @media (max-width:820px){
     #callDock{left:12px;right:12px;top:12px;bottom:auto;width:auto;max-width:none}
   }
@@ -2747,6 +2771,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   <nav id="rail">
     <div class="logo" id="logo" title="До чатів" data-tt style="cursor:pointer"><svg viewBox="0 0 100 100" aria-label="Rozmovio"><path fill-rule="evenodd" fill="#FFFFFF" d="M6 22A16 16 0 0 1 22 6H60A32 32 0 0 1 92 38A28 28 0 0 1 72 64.6L93 90.5A5 5 0 0 1 89 94H67.5A5 5 0 0 1 63.6 92.1L44 67L25.2 91.2A8 8 0 0 1 6 86ZM32 23H62A9 9 0 0 1 71 32V41A9 9 0 0 1 62 50H43L30.5 60.5A1.5 1.5 0 0 1 28 59.4V50.2A9 9 0 0 1 23 42V32A9 9 0 0 1 32 23Z"/></svg></div>
     <button class="rbtn on" data-view="chats" data-icon="chat" data-t>Чати<span class="cnt" id="railCnt" style="display:none"></span></button>
+    <button class="rbtn" data-view="calls" data-icon="phone" id="railCalls" style="display:none" data-t>Дзвінки</button>
     <button class="rbtn" data-view="channels" data-icon="plug" data-admin="1" data-t>Канали</button>
     <button class="rbtn" data-view="bots" data-icon="flow" data-admin="1" data-t>Сценарії</button>
     <button class="rbtn" data-view="replies" data-icon="bolt" data-t>Шаблони</button>
@@ -4392,7 +4417,7 @@ function saveCall(result){
  */
 var CALL = { list:[], id:null, dir:null, pc:null, stream:null, muted:false, since:0, began:0,
   answered:false, busy:false, ask:null, gone:{}, tick:null, ring:null, last:null, polling:false,
-  tg:false, prov:null, ws:null, actx:null };
+  tg:false, prov:null, ws:null, actx:null, st:null, meter:null };
 
 /**
  * Включены ли звонки хотя бы на одном канале (или на этом).
@@ -4430,8 +4455,8 @@ function callChName(c){ return c && c.provider === 'tg' ? 'Telegram' : 'WhatsApp
 var CALL_WORKLET = [
   'class RzCap extends AudioWorkletProcessor{',
   ' constructor(){super();this.b=new Int16Array(480);this.n=0}',
-  ' process(i){var c=i[0]&&i[0][0];if(!c)return true;',
-  '  for(var k=0;k<c.length;k++){var v=c[k]<-1?-1:c[k]>1?1:c[k];this.b[this.n++]=v<0?v*32768:v*32767;',
+  ' process(i){var c=i[0]&&i[0][0];var n=c?c.length:128;',
+  '  for(var k=0;k<n;k++){var v=c?(c[k]<-1?-1:c[k]>1?1:c[k]):0;this.b[this.n++]=v<0?v*32768:v*32767;',
   '   if(this.n===480){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}',
   '  return true}}',
   'registerProcessor("rz-cap",RzCap);',
@@ -4446,21 +4471,77 @@ var CALL_WORKLET = [
   'registerProcessor("rz-play",RzPlay);'
 ].join('');
 
+/* Что кабинет знает о звуке своего звонка. Собирается по ходу
+   разговора: по этим числам рисуется уровень микрофона в карточке, и
+   они же уходят на сервер одной строкой лога — иначе на вопрос «почему
+   меня не слышали» ответить потом нечем. */
+function callStatNew(){
+  return { t0:Date.now(), ticks:0, micPk:0, micNow:0, micMax:0, muted:null, label:'',
+    outPk:0, outBy:0, inPk:0, inBy:0, inLvl:0, inNow:0, inPrev:-1, stall:0,
+    micF:0, spkF:0, spkMax:0, wsCode:null, wsOpen:0, wsTry:0, sent:0 };
+}
+
+/* Звуковой контекст создаётся прямо в нажатии кнопки. Созданный позже,
+   после запросов и ожиданий, браузер вправе оставить приостановленным:
+   ни микрофона, ни голоса собеседника тогда не будет, а ошибки — тоже. */
+function callCtx(){
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || CALL.actx) return;
+  try {
+    CALL.actx = new AC({ sampleRate: 48000 });
+    if (CALL.actx.resume) CALL.actx.resume().catch(function(){});
+  } catch (e) { CALL.actx = null }
+}
+
+function callPeak(buf){
+  var a = new Int16Array(buf), m = 0;
+  for (var i = 0; i < a.length; i += 4){ var v = a[i] < 0 ? -a[i] : a[i]; if (v > m) m = v }
+  return m / 32768;
+}
+
 function callAudioOpen(id, stream){
   var AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !window.AudioWorkletNode || !window.WebSocket) return Promise.reject(new Error('nomic'));
-  var ctx = new AC({ sampleRate: 48000 });
-  var url = URL.createObjectURL(new Blob([CALL_WORKLET], { type:'application/javascript' }));
-  var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/calls/audio');
-  ws.binaryType = 'arraybuffer';
-  CALL.ws = ws;
+  var ctx = CALL.actx || new AC({ sampleRate: 48000 });
   CALL.actx = ctx;
-  ws.onopen = function(){ ws.send(JSON.stringify({ token: TOKEN, callId: id })) };
+  var st = CALL.st || (CALL.st = callStatNew());
+  var play = null;
+  var url = URL.createObjectURL(new Blob([CALL_WORKLET], { type:'application/javascript' }));
+
+  /* Сокет шлёт звук только после ответа сервера на приветствие. Раньше
+     кадры уходили сразу, сервер принимал первый из них за «звук вместо
+     приветствия» и закрывал сокет — молча, и разговор шёл без звука в
+     обе стороны. Оборвавшийся посреди разговора сокет поднимается
+     заново: связь моргнула — звук вернётся, а не пропадёт до конца. */
+  var open = function(){
+    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/calls/audio');
+    ws.binaryType = 'arraybuffer';
+    ws.rzReady = false;
+    CALL.ws = ws;
+    ws.onopen = function(){ ws.send(JSON.stringify({ token: TOKEN, callId: id })) };
+    ws.onmessage = function(e){
+      if (typeof e.data === 'string'){ ws.rzReady = true; st.wsOpen++; st.wsTry = 0; return }
+      st.spkF++;
+      if (st.spkF % 5 === 0){ var pk = callPeak(e.data); if (pk > st.spkMax) st.spkMax = pk }
+      if (play) play.port.postMessage(e.data, [e.data]);
+    };
+    ws.onclose = function(e){
+      st.wsCode = e.code;
+      // Закрыли сами, положив трубку, или сокет уже заменён новым.
+      if (CALL.ws !== ws) return;
+      if (st.wsTry < 6){
+        st.wsTry++;
+        setTimeout(function(){ if (CALL.ws === ws) open() }, 300 * st.wsTry);
+      }
+    };
+  };
+  open();
+
   return ctx.audioWorklet.addModule(url).then(function(){
     URL.revokeObjectURL(url);
     var src = ctx.createMediaStreamSource(stream);
     var cap = new AudioWorkletNode(ctx, 'rz-cap');
-    var play = new AudioWorkletNode(ctx, 'rz-play', { numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1] });
+    play = new AudioWorkletNode(ctx, 'rz-play', { numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1] });
     // Съёмник ничего не играет, но браузер обсчитывает только то, что
     // ведёт к выходу: поэтому он подключён через нулевую громкость.
     var mute = ctx.createGain();
@@ -4469,10 +4550,81 @@ function callAudioOpen(id, stream){
     cap.connect(mute);
     mute.connect(ctx.destination);
     play.connect(ctx.destination);
-    cap.port.onmessage = function(e){ if (ws.readyState === 1) ws.send(e.data) };
-    ws.onmessage = function(e){ if (typeof e.data !== 'string') play.port.postMessage(e.data, [e.data]) };
+    cap.port.onmessage = function(e){
+      var pk = callPeak(e.data);
+      if (pk > st.micPk) st.micPk = pk;
+      var ws = CALL.ws;
+      if (ws && ws.readyState === 1 && ws.rzReady){ ws.send(e.data); st.micF++ }
+    };
     if (ctx.state === 'suspended' && ctx.resume) return ctx.resume();
   });
+}
+
+/* Раз в полсекунды: сколько звука ушло и пришло, слышен ли микрофон.
+   У WhatsApp это знает само соединение браузера, у Telegram — счётчики
+   кадров сокета. */
+function callMeter(){
+  var st = CALL.st;
+  if (!st || !CALL.id) return;
+  var tr = CALL.stream && CALL.stream.getAudioTracks()[0];
+  if (tr){ st.muted = Boolean(tr.muted) || tr.readyState !== 'live'; st.label = tr.label || '' }
+  var fin = function(){
+    if (CALL.prov === 'tg'){ st.micNow = st.micPk; st.micPk = 0; st.inNow = st.spkF }
+    else st.inNow = st.inPk;
+    if (st.micNow > st.micMax) st.micMax = st.micNow;
+    st.stall = st.inNow === st.inPrev ? st.stall + 1 : 0;
+    st.inPrev = st.inNow;
+    st.ticks++;
+    callMeterPaint();
+    // Первый замер уходит на шестой секунде разговора: если звонок
+    // оборвут раньше итогового, в логе останется хотя бы он.
+    if (!st.sent && st.ticks >= 12){ st.sent = 1; callReport(false) }
+  };
+  if (CALL.pc && CALL.pc.getStats){
+    CALL.pc.getStats().then(function(rep){
+      rep.forEach(function(r){
+        if (r.kind !== 'audio') return;
+        if (r.type === 'media-source') st.micNow = r.audioLevel || 0;
+        if (r.type === 'outbound-rtp'){ st.outPk = r.packetsSent || 0; st.outBy = r.bytesSent || 0 }
+        if (r.type === 'inbound-rtp'){
+          st.inPk = r.packetsReceived || 0; st.inBy = r.bytesReceived || 0; st.inLvl = r.audioLevel || 0;
+        }
+      });
+    }).catch(function(){}).then(fin);
+  } else fin();
+}
+
+function callMeterPaint(){
+  var st = CALL.st, bar = el('callLvl'), warn = el('callWarn');
+  if (!st) return;
+  if (bar) bar.style.width = (CALL.muted ? 0 : Math.min(100, Math.round(Math.sqrt(st.micNow) * 100))) + '%';
+  if (!warn) return;
+  var text = '';
+  // «Молчит» — это ни звука с начала разговора, а не пауза в речи.
+  if (!CALL.muted && st.ticks >= 8 && (st.muted || st.micMax < 0.0005))
+    text = L('Мікрофон мовчить. Перевірте, який мікрофон вибрано в браузері й системі');
+  else if (CALL.prov === 'tg' && !(CALL.ws && CALL.ws.rzReady) && st.ticks >= 2)
+    text = L('Звук перепідключається…');
+  else if (st.stall >= 10) text = L('Звук від клієнта не надходить');
+  if (warn.textContent !== text){ warn.textContent = text; warn.style.display = text ? '' : 'none' }
+}
+
+function callReport(fin){
+  var st = CALL.st, id = CALL.id, pc = CALL.pc, t = null;
+  if (!st || !id) return;
+  try { t = pc && pc.getTransceivers ? pc.getTransceivers()[0] : null } catch (e) {}
+  var r4 = function(v){ return Math.round((v || 0) * 10000) / 10000 };
+  api('/calls/' + encodeURIComponent(id) + '/stats', { method:'POST', body:{
+    fin: Boolean(fin), prov: CALL.prov, dir: CALL.dir, secs: Math.round((Date.now() - st.t0) / 1000),
+    talk: CALL.since ? Math.round((Date.now() - CALL.since) / 1000) : 0,
+    mic:{ label: st.label, muted: st.muted, max: r4(st.micMax), off: CALL.muted },
+    out:{ pk: st.outPk, by: st.outBy },
+    inn:{ pk: st.inPk, by: st.inBy, lvl: r4(st.inLvl) },
+    rtc:{ dir: t ? t.currentDirection : null, ice: pc ? pc.iceConnectionState : null,
+      conn: pc ? pc.connectionState : null },
+    tg:{ ctx: CALL.actx ? CALL.actx.state : null, wsCode: st.wsCode, wsOpen: st.wsOpen,
+      micF: st.micF, spkF: st.spkF, spkMax: r4(st.spkMax) }
+  }}).catch(function(){});
 }
 
 function pollCalls(){
@@ -4607,10 +4759,12 @@ function callAccept(id){
   // У звонка Telegram предложения соединения нет: его держит сервер.
   if (!c || (c.provider !== 'tg' && !c.offerSdp)) return;
   CALL.busy = id;
+  CALL.st = callStatNew();
   callRing(false);
   paintCalls();
   var stream = null, pc = null;
   if (c.provider === 'tg'){
+    callCtx();
     // Звонок Telegram принимает сервер: от браузера — только звук.
     callMedia().then(function(s){
       stream = s;
@@ -4682,6 +4836,9 @@ function callStart(convId){
   if (!c) return;
   CALL.busy = 'out';
   CALL.ask = null;
+  CALL.st = callStatNew();
+  // Нажатие — единственный момент, когда браузер даёт завести звук.
+  if (c.channel_type === 'telegram_user') callCtx();
   renderHead();
   // Сначала спрашиваем, можно ли: WhatsApp даёт звонить клиенту
   // только с его согласия, и узнать об отказе лучше до микрофона.
@@ -4689,6 +4846,7 @@ function callStart(convId){
     if (!p || !p.callable) throw new Error('not_callable');
     if (!p.canCall){
       CALL.busy = false;
+      callFree(null, null);
       CALL.ask = { conv: convId, name: c.display_name || c.phone_e164 || '',
         contactId: c.contact_id, canAsk: p.canAsk !== false, granted: Boolean(p.granted) };
       renderHead();
@@ -4698,6 +4856,7 @@ function callStart(convId){
     return callDial(c);
   }).catch(function(e){
     CALL.busy = false;
+    callFree(null, null);
     toast(callWhy(e));
     renderHead();
     paintCalls();
@@ -4772,10 +4931,11 @@ function callHangup(){
 
 function callDrop(text){
   var conv = CALL.last && CALL.last.conversationId;
+  callReport(true);
   callFree(CALL.pc, CALL.stream);
   if (CALL.id) CALL.gone[CALL.id] = 1;
   CALL.id = null; CALL.dir = null; CALL.prov = null; CALL.pc = null; CALL.stream = null;
-  CALL.since = 0; CALL.last = null; CALL.muted = false; CALL.answered = false;
+  CALL.since = 0; CALL.last = null; CALL.muted = false; CALL.answered = false; CALL.st = null;
   callLive(false);
   if (text) toast(text);
   renderHead();
@@ -4794,7 +4954,11 @@ function callMute(){
 
 function callLive(on){
   if (CALL.tick){ clearInterval(CALL.tick); CALL.tick = null }
-  if (on) CALL.tick = setInterval(callClock, 1000);
+  if (CALL.meter){ clearInterval(CALL.meter); CALL.meter = null }
+  if (on){
+    CALL.tick = setInterval(callClock, 1000);
+    CALL.meter = setInterval(callMeter, 500);
+  }
   callClock();
 }
 
@@ -4896,6 +5060,10 @@ function paintCalls(){
     key += 'me:' + CALL.id + ':' + (talking ? 1 : 0) + ':' + (m.remoteRinging ? 1 : 0) + ':' + (CALL.muted ? 1 : 0) + '|';
     html += '<div class="callc">' + callWho(m) + '<span>' + esc(sub) + '</span></div>' +
       (talking ? '<div class="ct" id="callT">0:00</div>' : '') + '</div>' +
+      (talking
+        ? '<div class="clv" title="' + esc(L('Рівень мікрофона')) + '"><i id="callLvl"></i></div>' +
+          '<div class="cwarn" id="callWarn" style="display:none"></div>'
+        : '') +
       '<div class="cb">' +
       (talking
         ? '<button class="soft' + (CALL.muted ? ' on' : '') + '" id="callMuteB">' +
@@ -4959,6 +5127,104 @@ function paintCalls(){
   }
   callRing(ringing);
   callClock();
+  callMeterPaint();
+  callNav();
+}
+
+/*
+ * Раздел «Дзвінки»: все звонки компании списком.
+ *
+ * Это те же отметки, что стоят в лентах диалогов, собранные в одном
+ * месте: когда звонили, с кем, чем кончилось и сколько говорили.
+ * Строка ведёт в диалог. Колонка записи пока пустая: записи разговоров
+ * нет, но место под неё уже есть.
+ */
+var CALLS = { rows:[], more:false, kind:'', busy:false, has:false };
+
+/* Пункт в меню появляется, когда звонки есть на каком-то канале или
+   уже были раньше: пустой раздел тем, кто не звонит, ни к чему. */
+function callNav(){
+  var b = el('railCalls');
+  if (!b) return;
+  var on = callChannelOn() || CALLS.has;
+  if ((b.style.display !== 'none') !== on) b.style.display = on ? '' : 'none';
+}
+
+function callHow(r){
+  if (r.result === 'answered') return L('Поговорили');
+  if (r.direction === 'in') return r.result === 'declined' ? L('Відхилили') : L('Пропущений');
+  if (!r.auto) return r.result === 'no_answer' ? L('Не взяв трубку') : L('Скинув дзвінок');
+  return r.result === 'declined' ? L('Клієнт відхилив') : L('Клієнт не відповів');
+}
+
+function callLen(sec){
+  if (!sec) return '—';
+  var m = Math.floor(sec / 60), s = sec % 60;
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+function tabCalls(more){
+  if (CALLS.busy) return;
+  CALLS.busy = true;
+  var q = ['limit=50'];
+  if (CALLS.kind) q.push('kind=' + CALLS.kind);
+  if (more && CALLS.rows.length) q.push('before=' + encodeURIComponent(CALLS.rows[CALLS.rows.length - 1].at));
+  api('/calls/history?' + q.join('&')).then(function(d){
+    CALLS.busy = false;
+    CALLS.rows = (more ? CALLS.rows : []).concat((d && d.calls) || []);
+    CALLS.more = Boolean(d && d.more);
+    if (CALLS.rows.length) CALLS.has = true;
+    if (el('app').dataset.view !== 'calls') return;
+
+    var rows = CALLS.rows.map(function(r){
+      var bad = r.result !== 'answered';
+      return '<tr data-conv="' + esc(r.conversationId) + '">' +
+        '<td class="cwhen"><b>' + esc(clockTime(r.at)) + '</b><span>' + esc(fmtDate(r.at)) + '</span></td>' +
+        '<td><div class="cwho">' + chAvatar(r.channelType, r.contactId, r.name || r.phone, 34) +
+          '<div><b>' + esc(r.name || r.phone || L('Без імені')) + '</b>' +
+          (r.phone && r.name ? '<span>' + esc(r.phone) + '</span>' : '') + '</div></div></td>' +
+        '<td><span class="cres' + (bad ? ' bad' : '') + '">' + icon(bad ? 'phoneOff' : 'phone') +
+          esc(callHow(r)) + '</span><span class="cdir">' +
+          esc(r.direction === 'in' ? L('Вхідний') : L('Вихідний')) + '</span></td>' +
+        '<td style="font-variant-numeric:tabular-nums">' + esc(callLen(r.seconds)) + '</td>' +
+        '<td>' + esc(r.channelName || CH[r.channelType] || '') + '</td>' +
+        '<td>' + esc(r.userName || '—') + '</td>' +
+        '<td class="dim" title="' + esc(L('Запис розмов зʼявиться тут пізніше')) + '">—</td></tr>';
+    }).join('');
+
+    var pill = function(k, t){
+      return '<button data-ck="' + k + '"' + (CALLS.kind === k ? ' class="on"' : '') + '>' + esc(t) + '</button>';
+    };
+    pageBox().innerHTML = '<div class="pg">' +
+      pageHead(L('Дзвінки'), esc(L('Усі дзвінки компанії: коли, з ким і скільки тривала розмова.'))) +
+      '<div class="calls-f">' + pill('', L('Усі')) + pill('in', L('Вхідні')) + pill('out', L('Вихідні')) +
+        pill('missed', L('Пропущені')) + '</div>' +
+      '<div class="card">' +
+      (rows
+        ? '<div style="overflow:auto"><table class="tbl calls-t"><thead><tr>' +
+          L('<th>Коли</th><th>Клієнт</th><th>Дзвінок</th><th>Тривалість</th><th>Канал</th><th>Оператор</th><th>Запис</th>') +
+          '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+          (CALLS.more
+            ? '<div class="calls-more"><button class="ghost" id="callsMore">' + esc(L('Показати ще')) + '</button></div>'
+            : '')
+        : '<div class="empty">' + esc(L('Дзвінків ще не було')) + '</div>') +
+      '</div></div>';
+
+    Array.prototype.forEach.call(pageBox().querySelectorAll('[data-ck]'), function(b){
+      b.onclick = function(){ CALLS.kind = b.dataset.ck; tabCalls() };
+    });
+    Array.prototype.forEach.call(pageBox().querySelectorAll('tr[data-conv]'), function(tr){
+      tr.onclick = function(){ setView('chats'); openConv(tr.dataset.conv) };
+    });
+    if (el('callsMore')) el('callsMore').onclick = function(){ tabCalls(true) };
+    paintAvatars();
+    callNav();
+  }).catch(function(){
+    CALLS.busy = false;
+    if (el('app').dataset.view !== 'calls') return;
+    pageBox().innerHTML = '<div class="pg">' + pageHead(L('Дзвінки')) +
+      '<div class="empty">' + esc(L('Журнал дзвінків недоступний')) + '</div></div>';
+  });
 }
 
 /* Вкладку закрыли посреди разговора. Соединение браузер оборвёт сам,
@@ -15038,6 +15304,7 @@ function ownBar(){
 }
 
 var VIEWS = {
+  calls: tabCalls,
   owner: tabOwner,
   billing: tabBilling,
   channels: tabChannels,
@@ -15391,7 +15658,10 @@ function start(){
      уходит только когда хотя бы на одном номере звонки включены. */
   setInterval(pollCalls, 2000);
   setTimeout(pollCalls, 1200);
-  api('/calls/caps').then(function(d){ CALL.tg = Boolean(d && d.telegram); if (current) renderHead() })
+  api('/calls/caps').then(function(d){ CALL.tg = Boolean(d && d.telegram); callNav(); if (current) renderHead() })
+    .catch(function(){});
+  // Были ли звонки раньше: от этого зависит, показывать ли раздел.
+  api('/calls/history?limit=1').then(function(d){ CALLS.has = Boolean(d && d.calls && d.calls.length); callNav() })
     .catch(function(){});
 }
 

@@ -599,10 +599,12 @@ export function createNotifier(deps: NotifyDeps) {
              -- человеческого ответа: ждёт он с него, а не с последнего.
              SELECT id, content, sent_at FROM messages i
               WHERE i.conversation_id = c.id AND i.direction = 'in'
+                AND NOT (i.kind = 'call' AND i.content->>'result' = 'answered')
                 AND i.sent_at > COALESCE((SELECT max(o.sent_at) FROM messages o
                                            WHERE o.conversation_id = c.id
-                                             AND o.direction = 'out'
-                                             AND o.sender_type <> 'bot'),
+                                             AND ((o.direction = 'out' AND o.sender_type <> 'bot')
+                                               -- Состоявшийся разговор по телефону — тоже ответ.
+                                               OR (o.kind = 'call' AND o.content->>'result' = 'answered'))),
                                          '-infinity'::timestamptz)
               ORDER BY i.sent_at LIMIT 1
            ) w ON true

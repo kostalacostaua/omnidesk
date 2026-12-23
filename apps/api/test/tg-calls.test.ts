@@ -40,7 +40,7 @@ describe('сокет звука', () => {
 
   it('принимает только кадры звука и не копит отставшему', () => {
     expect(audio).toContain('buf.length % TG_FRAME_BYTES !== 0');
-    expect(API).toContain('ws.bufferedAmount < 128 * 1024');
+    expect(API).toContain('s.ws.bufferedAmount >= 128 * 1024');
     expect(API).toContain('maxPayload: 32 * 1024');
   });
 

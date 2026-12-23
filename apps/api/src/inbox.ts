@@ -62,15 +62,24 @@ export interface InboxDeps {
 /** Сколько «без ответа» ещё считается ожиданием, а не хвостом. */
 const FRESH = `interval '72 hours'`;
 
-/** С какого момента клиент без ответа: первое входящее после нашего последнего. */
+/**
+ * С какого момента клиент без ответа: первое входящее после нашего
+ * последнего ответа.
+ *
+ * Ответ — это не только сообщение. Состоявшийся разговор по телефону —
+ * тоже ответ, кто бы ни позвонил: клиент написал, с ним поговорили, и
+ * считать его «ждущим» дальше значит держать в очереди того, кому уже
+ * ответили голосом.
+ */
 const UNANSWERED =
   `(SELECT min(m.sent_at) FROM messages m
      WHERE m.conversation_id = c.id AND m.kind = 'message'
        AND m.direction = 'in'
        AND m.sent_at > coalesce(
          (SELECT max(o.sent_at) FROM messages o
-           WHERE o.conversation_id = c.id AND o.kind = 'message'
-             AND o.direction = 'out'),
+           WHERE o.conversation_id = c.id
+             AND ((o.kind = 'message' AND o.direction = 'out')
+               OR (o.kind = 'call' AND o.content->>'result' = 'answered'))),
          '-infinity'::timestamptz))`;
 
 export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {

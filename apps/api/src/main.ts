@@ -2567,10 +2567,12 @@ app.post<{
         `SELECT min(m.sent_at) AS since
            FROM messages m
           WHERE m.conversation_id = $1 AND m.direction = 'in'
+            AND NOT (m.kind = 'call' AND m.content->>'result' = 'answered')
             AND m.sent_at > COALESCE((SELECT max(o.sent_at) FROM messages o
                                        WHERE o.conversation_id = $1
-                                         AND o.direction = 'out'
-                                         AND o.sender_type <> 'bot'),
+                                         AND ((o.direction = 'out' AND o.sender_type <> 'bot')
+                                           -- Состоявшийся разговор по телефону — тоже ответ.
+                                           OR (o.kind = 'call' AND o.content->>'result' = 'answered'))),
                                      '-infinity'::timestamptz)`,
         [conv.id],
       );

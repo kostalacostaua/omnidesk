@@ -271,6 +271,133 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     };
   });
 
+  // ───────────────────────── журнал звонков ─────────────────────────
+
+  /**
+   * Все звонки компании списком: когда, с кем, чем кончился и сколько
+   * длился.
+   *
+   * Отдельного хранилища у журнала нет: это те же отметки, что стоят в
+   * лентах диалогов, собранные вместе. Поэтому в нём нет звонков,
+   * которых не видно в диалоге, и нет расхождений между «в чате
+   * написано» и «в журнале написано».
+   *
+   * Человек видит звонки только тех каналов, которые ему видны.
+   * Листается назад по времени: `before` — время последней строки.
+   */
+  app.get<{ Querystring: { before?: string; limit?: string; kind?: string } }>(
+    '/calls/history',
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (!auth) return reply.code(401).send(auth401);
+
+      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+      const beforeMs = req.query.before ? Date.parse(String(req.query.before)) : NaN;
+      const before = Number.isFinite(beforeMs) ? new Date(beforeMs) : null;
+      const kind = ['in', 'out', 'missed'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
+
+      const rows = await withTenant(pool, auth.tenantId, async (db) => {
+        const { rows: found } = await db.query<{
+          id: string; sent_at: Date; direction: string; result: string | null; seconds: number | null;
+          conversation_id: string; contact_id: string; display_name: string | null; phone_e164: string | null;
+          channel_id: string; channel_type: string; channel_name: string | null;
+          user_name: string | null; user_email: string | null; auto: boolean | null;
+        }>(
+          `SELECT m.id, m.sent_at, m.direction,
+                  m.content->>'result' AS result,
+                  NULLIF(m.content->>'seconds', '')::int AS seconds,
+                  (m.content->>'auto')::bool AS auto,
+                  m.conversation_id, c.contact_id, ct.display_name, ct.phone_e164,
+                  ch.id AS channel_id, ch.type AS channel_type, ch.display_name AS channel_name,
+                  u.full_name AS user_name, u.email AS user_email
+             FROM messages m
+             JOIN conversations c ON c.id = m.conversation_id
+             JOIN contacts ct ON ct.id = c.contact_id
+             JOIN channels ch ON ch.id = m.channel_id
+             LEFT JOIN users u ON u.id = m.sender_user_id
+            WHERE m.kind = 'call'
+              AND ${channelScope('m.channel_id', '$1')}
+              AND ($2::timestamptz IS NULL OR m.sent_at < $2)
+              AND ($3::text = ''
+                OR ($3::text = 'missed' AND m.direction::text = 'in'
+                    AND m.content->>'result' IS DISTINCT FROM 'answered')
+                OR ($3::text IN ('in', 'out') AND m.direction::text = $3::text))
+            ORDER BY m.sent_at DESC
+            LIMIT $4`,
+          [auth.userId, before, kind, limit + 1],
+        );
+        return found;
+      });
+
+      const more = rows.length > limit;
+      return {
+        calls: rows.slice(0, limit).map((r) => ({
+          id: r.id,
+          at: r.sent_at,
+          direction: r.direction === 'out' ? 'out' : 'in',
+          result: r.result ?? null,
+          seconds: r.seconds ?? null,
+          // Отметку поставил человек руками или её записал сам звонок.
+          auto: r.auto === true,
+          conversationId: r.conversation_id,
+          contactId: r.contact_id,
+          name: r.display_name,
+          phone: r.phone_e164,
+          channelId: r.channel_id,
+          channelType: r.channel_type,
+          channelName: r.channel_name,
+          userName: r.user_name || r.user_email || null,
+          // Записи разговоров пока нет: место под неё в ответе уже есть,
+          // чтобы кабинету не пришлось меняться, когда она появится.
+          recording: null,
+        })),
+        more,
+      };
+    },
+  );
+
+  // ───────────────────────── замер звука ─────────────────────────
+
+  /**
+   * Что браузер оператора знает о звуке звонка: сколько ушло и пришло,
+   * слышен ли микрофон, жив ли сокет.
+   *
+   * Голос WhatsApp идёт между браузером и Meta мимо нас, и без этого
+   * замера на вопрос «почему клиент меня не слышал» ответить нечем:
+   * в наших логах такой звонок выглядит безупречно. Пишется только в
+   * лог, числа и короткие строки; самого звука здесь нет.
+   */
+  const statValue = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'boolean' || v === null) return v;
+    if (typeof v === 'string') return v.slice(0, 80);
+    if (depth > 0 && v && typeof v === 'object' && !Array.isArray(v)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>).slice(0, 24)) {
+        if (/^[A-Za-z][A-Za-z0-9]{0,23}$/.test(k)) out[k] = statValue(val, depth - 1);
+      }
+      return out;
+    }
+    return null;
+  };
+
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    '/calls/:id/stats',
+    { bodyLimit: 8 * 1024 },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (!auth) return reply.code(401).send(auth401);
+      if (!/^[A-Za-z0-9._=:-]{6,200}$/.test(req.params.id)) return reply.code(404).send({ error: 'call_not_found' });
+      const state = await readWaCall(redis, req.params.id);
+      if (!state || state.tenantId !== auth.tenantId) return reply.code(404).send({ error: 'call_not_found' });
+      req.log.info(
+        { callId: req.params.id, userId: auth.userId, stats: statValue(req.body ?? {}, 2) },
+        'Замер звука звонка',
+      );
+      return { ok: true };
+    },
+  );
+
   // ───────────────────────── входящий: принять ─────────────────────────
 
   app.post<{ Params: { id: string }; Body: { sdp?: string } }>(
@@ -645,17 +772,21 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
    * Слушать звонок может только тот, кто его принял или набрал: звук
    * собеседника — не для всей компании.
    */
-  const sockets = new Map<string, WebSocket>();
+  interface AudioSocket { ws: WebSocket; got: number; sent: number; dropped: number }
+  const sockets = new Map<string, AudioSocket>();
   let spk: Redis | null = null;
   const listenSpk = (): void => {
     if (spk) return;
     spk = deps.redis.duplicate();
     spk.on('pmessageBuffer', (_pattern: Buffer, channel: Buffer, message: Buffer) => {
       const name = channel.toString();
-      const ws = sockets.get(name.slice('tgcall:'.length, name.length - ':spk'.length));
+      const s = sockets.get(name.slice('tgcall:'.length, name.length - ':spk'.length));
+      if (!s || s.ws.readyState !== 1) return;
       // Отставший браузер не должен копить звук в памяти сервера:
       // лучше потерять кадр, чем отдать его через две секунды.
-      if (ws && ws.readyState === 1 && ws.bufferedAmount < 128 * 1024) ws.send(message, { binary: true });
+      if (s.ws.bufferedAmount >= 128 * 1024) { s.dropped += 1; return; }
+      s.sent += 1;
+      s.ws.send(message, { binary: true });
     });
     void spk.psubscribe(tgSpkChannel('*')).catch(() => undefined);
   };
@@ -665,10 +796,20 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     if ((req.url ?? '').split('?')[0] !== '/calls/audio') { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
       let callId = '';
+      /* Приветствие проверяется не мгновенно: до Redis и обратно. Всё это
+         время браузер уже может слать звук — раньше такой кадр принимался
+         за «звук вместо приветствия», и сокет закрывался на первой же
+         сотне миллисекунд. На стенде Redis рядом, и гонки не было видно;
+         на живом сервере так молчал каждый звонок. Теперь кадры до
+         конца проверки просто пропускаются. */
+      let checking = false;
+      let me: AudioSocket | null = null;
       const hello = setTimeout(() => ws.close(4001, 'hello timeout'), 5000);
       ws.on('message', (data, isBinary) => {
         if (!callId) {
+          if (checking) return;
           if (isBinary) { ws.close(4002, 'hello expected'); return; }
+          checking = true;
           void (async () => {
             let msg: { token?: string; callId?: string } = {};
             try { msg = JSON.parse(String(data)) as typeof msg; } catch { /* ниже */ }
@@ -679,10 +820,15 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
               return;
             }
             clearTimeout(hello);
-            callId = String(msg.callId);
-            sockets.get(callId)?.close(4004, 'replaced');
-            sockets.set(callId, ws);
+            if (ws.readyState !== 1) return;
+            const id = String(msg.callId);
+            sockets.get(id)?.ws.close(4004, 'replaced');
+            me = { ws, got: 0, sent: 0, dropped: 0 };
+            sockets.set(id, me);
+            callId = id;
             listenSpk();
+            // Браузер начинает слать звук только после этого ответа.
+            ws.send('{"ok":true}');
           })().catch(() => ws.close(4003, 'forbidden'));
           return;
         }
@@ -690,15 +836,33 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
         const buf = data as Buffer;
         // Ровно кадры, и не больше десяти за раз: всё остальное — не звук.
         if (!buf.length || buf.length % TG_FRAME_BYTES !== 0 || buf.length > TG_FRAME_BYTES * 10) return;
+        if (me) me.got += buf.length / TG_FRAME_BYTES;
         void deps.redis.publish(tgMicChannel(callId), buf).catch(() => undefined);
       });
-      const bye = (): void => {
+      const bye = (code?: number): void => {
         clearTimeout(hello);
-        if (callId && sockets.get(callId) === ws) sockets.delete(callId);
+        if (callId && sockets.get(callId) === me) sockets.delete(callId);
+        /* Сколько кадров прошло в каждую сторону — единственный способ
+           потом понять по логам, был ли в разговоре звук. Кадр — 10 мс. */
+        app.log.info(
+          { callId: callId || null, code: code ?? null, micFrames: me?.got ?? 0, spkFrames: me?.sent ?? 0, spkDropped: me?.dropped ?? 0 },
+          'Сокет звука звонка закрыт',
+        );
+        me = null;
+        callId = '';
       };
-      ws.on('close', bye);
-      ws.on('error', bye);
+      let closed = false;
+      ws.on('close', (code) => { if (!closed) { closed = true; bye(code); } });
+      ws.on('error', () => { if (!closed) { closed = true; bye(); } });
     });
+  });
+
+  /* Остановка сервера (каждая выкладка) не должна ждать, пока оператор
+     договорит: открытый сокет держал бы старый процесс до принудительного
+     конца. Сокеты рвём сами — кабинет поднимет звук на новом процессе. */
+  app.addHook('preClose', async () => {
+    for (const client of wss.clients) client.terminate();
+    spk?.disconnect();
   });
 
   async function remember(auth: Auth, channelId: string, enabled: boolean): Promise<void> {
