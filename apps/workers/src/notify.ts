@@ -5,6 +5,9 @@ import type { Pool } from 'pg';
 import type { Redis } from 'ioredis';
 import {
   QUEUE_NOTIFY,
+  apnsConfigFromEnv,
+  createApnsClient,
+  type ApnsPush,
   billingAudience,
   billingLetter,
   createHttpMailer,
@@ -104,6 +107,9 @@ export function createNotifier(deps: NotifyDeps) {
   const vapidSubject = process.env['VAPID_SUBJECT'] ?? 'mailto:support@rozmovio.com';
   const pushReady = Boolean(vapidPublic && vapidPrivate);
   if (pushReady) webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
+
+  /** Ключ пушей Apple. Нет — приложение на iPhone пушей не получает, остальное работает как раньше. */
+  const apns = apnsConfigFromEnv(process.env);
 
   /**
    * Поставить оповещение в очередь.
@@ -345,8 +351,18 @@ export function createNotifier(deps: NotifyDeps) {
     body: string,
     link: string,
     call?: { kind: 'ring' | 'missed' | 'end'; id: string },
+    channelId?: string | null,
   ): Promise<void> {
+    /* Приложение на iPhone получает то же уведомление своим путём: в
+       его окне браузерных пушей нет. Вызов туда идёт отдельно и иначе
+       (экран звонка), а «звонок принят» ему не нужен: экран звонка
+       приложение убирает само. */
+    const native = call?.kind === 'ring' || call?.kind === 'end'
+      ? 0
+      : await alertPhones(tenantId, title, body, link, call, channelId ?? null);
+
     if (!pushReady) {
+      if (native) return;
       throw new UnrecoverableError('Пуш не налаштований на сервері: немає ключів VAPID');
     }
 
@@ -357,7 +373,10 @@ export function createNotifier(deps: NotifyDeps) {
       );
       return rows;
     });
-    if (!subs.length) throw new UnrecoverableError('Ніхто не підписався на пуш');
+    if (!subs.length) {
+      if (native) return;
+      throw new UnrecoverableError('Ніхто не підписався на пуш');
+    }
 
     const payload = JSON.stringify({
       title, body, link,
@@ -399,11 +418,111 @@ export function createNotifier(deps: NotifyDeps) {
       });
     }
 
-    if (!sent) throw new Error(lastError || 'Жодна підписка не прийняла пуш');
+    if (!sent && !native) throw new Error(lastError || 'Жодна підписка не прийняла пуш');
+  }
+
+  // ───────────────────────── приложение на iPhone ─────────────────────────
+
+  /**
+   * Телефоны, которым это событие положено: приложение стоит у человека,
+   * которому виден канал. Правило то же, что у списка диалогов: владелец
+   * и администратор видят всё, остальные — свои каналы, а у кого каналы
+   * не ограничены — тоже всё.
+   */
+  async function phones(
+    tenantId: string,
+    kind: 'voip' | 'alert',
+    channelId: string | null,
+  ): Promise<Array<{ id: string; token: string; sandbox: boolean }>> {
+    return withTenant(pool, tenantId, async (db) => {
+      const { rows } = await db.query<{ id: string; token: string; sandbox: boolean }>(
+        `SELECT d.id, d.token, d.sandbox
+           FROM app_devices d
+          WHERE d.tenant_id = $1 AND d.platform = 'ios' AND d.kind = $2
+            AND ($3::uuid IS NULL
+              OR EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id AND u.role IN ('owner', 'admin'))
+              OR NOT EXISTS (SELECT 1 FROM user_channels uc WHERE uc.user_id = d.user_id)
+              OR EXISTS (SELECT 1 FROM user_channels uc
+                          WHERE uc.user_id = d.user_id AND uc.channel_id = $3::uuid))`,
+        [tenantId, kind, channelId],
+      );
+      return rows;
+    });
+  }
+
+  /** Разослать и забыть токены, которых больше нет. Возвращает, сколько дошло. */
+  async function toPhones(
+    tenantId: string,
+    list: Array<{ id: string; token: string; sandbox: boolean }>,
+    build: (d: { token: string; sandbox: boolean }) => ApnsPush,
+  ): Promise<number> {
+    if (!apns || !list.length) return 0;
+    const client = createApnsClient(apns);
+    const gone: string[] = [];
+    let sent = 0;
+    try {
+      const results = await Promise.all(list.map((d) => client.send(build(d))));
+      results.forEach((r, i) => {
+        if (r.ok) sent += 1;
+        else if (r.gone) gone.push(list[i]!.id);
+        else log('warn', 'Пуш Apple не принят', { tenantId, status: r.status, reason: r.reason ?? null });
+      });
+    } finally {
+      client.close();
+    }
+    if (gone.length) {
+      await withTenant(pool, tenantId, async (db) => {
+        await db.query(`DELETE FROM app_devices WHERE id = ANY ($1::uuid[])`, [gone]);
+      });
+    }
+    return sent;
+  }
+
+  async function alertPhones(
+    tenantId: string,
+    title: string,
+    body: string,
+    link: string,
+    call: { kind: 'ring' | 'missed' | 'end'; id: string } | undefined,
+    channelId: string | null,
+  ): Promise<number> {
+    if (!apns) return 0;
+    const list = await phones(tenantId, 'alert', channelId);
+    return toPhones(tenantId, list, (d) => ({
+      token: d.token, sandbox: d.sandbox, type: 'alert', ttlSeconds: 3600,
+      ...(call ? { collapseId: `call-${createHash('sha1').update(call.id).digest('hex').slice(0, 40)}` } : {}),
+      payload: { aps: { alert: { title, body }, sound: 'default' }, link },
+    }));
+  }
+
+  /**
+   * Вызов на iPhone. Не зависит от настроек оповещений: это не
+   * уведомление, которое можно не хотеть, а сам звонок — приложение
+   * без него не звонит.
+   */
+  async function ringPhones(job: NotifyJob): Promise<void> {
+    const callId = job.payload.callId;
+    if (!apns || !callId) return;
+    const list = await phones(job.tenantId, 'voip', job.payload.channelId ?? null);
+    const sent = await toPhones(job.tenantId, list, (d) => ({
+      token: d.token, sandbox: d.sandbox, type: 'voip', ttlSeconds: 45,
+      payload: {
+        callId,
+        name: (job.payload.who ?? '').trim() || 'Rozmovio',
+        channel: job.payload.channel ?? '',
+        conversationId: job.payload.conversationId ?? '',
+      },
+    }));
+    if (list.length) log('info', 'Вызов отправлен на телефоны', { tenantId: job.tenantId, callId, phones: list.length, sent });
   }
 
   async function handle(job: NotifyJob): Promise<void> {
     if (!isNotifyEvent(job.event)) throw new UnrecoverableError(`Невідома подія: ${job.event}`);
+
+    if (job.payload.call === 'ring') {
+      await ringPhones(job).catch((err) =>
+        log('warn', 'Вызов на телефоны не отправлен', { tenantId: job.tenantId, error: String(err) }));
+    }
 
     const targets = await targetsFor(
       job.tenantId,
@@ -430,7 +549,7 @@ export function createNotifier(deps: NotifyDeps) {
         } else if (target.kind === 'email') {
           await sendEmail(target.config, message.title, message.body, link);
         } else {
-          await sendPush(job.tenantId, message.title, message.body, link, call);
+          await sendPush(job.tenantId, message.title, message.body, link, call, job.payload.channelId ?? null);
         }
         await markTarget(job.tenantId, target.id, null);
       } catch (err) {

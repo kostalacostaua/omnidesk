@@ -56,6 +56,7 @@ import {
 import { INBOX_HTML, UI_BUILD } from './ui.js';
 import { registerSettings } from './settings.js';
 import { registerInbox } from './inbox.js';
+import { registerDevices } from './devices.js';
 import { registerCalls } from './calls.js';
 import { registerWebhooks } from './webhooks.js';
 import { registerEmailAuth } from './auth-email.js';
@@ -919,6 +920,8 @@ const CALLS_GRAPH_ROOT = /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.te
 )
   ? (process.env['META_GRAPH_ROOT'] as string)
   : '';
+
+registerDevices(app, { pool, requireAuth: (req) => requireAuth(req as never) });
 
 /* Очередь оповещений разбирает воркер; отсюда в неё кладётся одно:
    «звонок принят или отклонён», чтобы карточка вызова ушла с телефонов. */

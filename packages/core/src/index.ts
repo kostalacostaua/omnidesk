@@ -42,6 +42,7 @@ export * from './resend.js';
 export * from './nbu.js';
 export * from './routing.js';
 export * from './notify.js';
+export * from './apns.js';
 export * from './webhook.js';
 export * from './mail.js';
 export * from './paddle.js';
