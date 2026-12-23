@@ -28,6 +28,7 @@ import {
   type CallRedis,
   type GraphOptions,
   type Pool,
+  type NotifyPayload,
   type WaCallState,
 } from '@omnidesk/core';
 import { channelScope } from './scope.js';
@@ -74,6 +75,12 @@ export interface CallsDeps {
    * звонок целиком на подставном сервере, не трогая настоящую Meta.
    */
   graphRoot?: string;
+  /**
+   * Сообщить телефонам команды, что звонок принят или отклонён: карточка
+   * вызова в шторке больше не нужна. Не задано — карточку уберёт конец
+   * звонка.
+   */
+  callEnded?: (tenantId: string, payload: NotifyPayload, dedup: string) => Promise<unknown>;
 }
 
 /** Сколько звонок может звенеть, прежде чем мы перестанем его показывать. Meta ждёт ответа до минуты. */
@@ -196,6 +203,24 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
     if (!state || state.provider !== 'tg' || state.tenantId !== auth.tenantId || !state.channelId) return null;
     return (await channelSeen(auth, state.channelId)) ? state : null;
   }
+
+  /** Звонок принят или отклонён здесь — на остальных устройствах он больше не «звонит». */
+  const dismiss = (state: WaCallState, callId: string, text: string): void => {
+    if (!deps.callEnded || !state.tenantId) return;
+    void deps.callEnded(
+      state.tenantId,
+      {
+        who: state.peerName ?? (state.peer ? (state.provider === 'tg' ? state.peer : '+' + state.peer) : null),
+        text,
+        channel: state.provider === 'tg' ? 'Telegram' : 'whatsapp',
+        channelId: state.channelId ?? null,
+        conversationId: state.conversationId ?? null,
+        call: 'end',
+        callId,
+      },
+      `call-end:${callId}`,
+    ).catch(() => undefined);
+  };
 
   const tgOn = async (): Promise<boolean> => (await deps.redis.get(TG_CALLS_ON)) === '1';
   const tgCmd = (cmd: Record<string, unknown>) => deps.redis.publish(TG_CALL_CMD, JSON.stringify(cmd));
@@ -417,6 +442,7 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
         if (!taken) return reply.code(409).send({ error: 'call_taken' });
         await patchWaCall(redis, req.params.id, { userId: auth.userId, userName: await userName(auth) });
         await tgCmd({ op: 'accept', callId: req.params.id, userId: auth.userId });
+        dismiss(tgCall, req.params.id, 'Дзвінок прийнято');
         return { ok: true, provider: 'tg' };
       }
 
@@ -456,6 +482,7 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
         userName: await userName(auth),
         acceptedAt: String(Date.now()),
       });
+      dismiss(state, req.params.id, 'Дзвінок прийнято');
       return { ok: true };
     },
   );
@@ -471,6 +498,7 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
       if (tgCall.state !== 'ringing') return reply.code(409).send({ error: 'call_gone' });
       await patchWaCall(redis, req.params.id, { rejected: '1', userId: auth.userId, userName: await userName(auth) });
       await tgCmd({ op: 'reject', callId: req.params.id });
+      dismiss(tgCall, req.params.id, 'Дзвінок відхилено');
       return { ok: true };
     }
 
@@ -491,6 +519,7 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
       // уже нечего, и это не ошибка оператора.
       req.log.info({ callId: req.params.id }, 'Отклонение звонка не понадобилось: ' + metaMessage(err));
     }
+    dismiss(own.state, req.params.id, 'Дзвінок відхилено');
     return { ok: true };
   });
 

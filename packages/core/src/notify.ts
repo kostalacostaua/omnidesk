@@ -1,3 +1,5 @@
+import { withTenant, type Pool } from './db.js';
+import { jobKey, type NotifyJob } from './queues.js';
 /**
  * Оповещения: что мы считаем событием и как оно звучит.
  *
@@ -59,6 +61,16 @@ export interface NotifyPayload {
   /** Почта и телефон лида с промо-страницы. */
   email?: string | null;
   phone?: string | null;
+  /**
+   * Оповещение о звонке, а не о сообщении.
+   *
+   * ring — звонок идёт прямо сейчас: пуш должен дойти за секунды,
+   * держаться на экране и вибрировать как вызов. missed — на звонок не
+   * ответили. end — звонок принят или отклонён в кабинете: карточку
+   * вызова на остальных устройствах надо убрать.
+   */
+  call?: 'ring' | 'missed' | 'end' | null;
+  callId?: string | null;
 }
 
 export interface NotifyMessage {
@@ -222,4 +234,44 @@ export function escapeHtml(s: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+
+/** Очередь оповещений: ровно столько, сколько нужно, чтобы положить задачу. */
+export interface NotifyQueueLike {
+  add(name: string, data: NotifyJob, opts: { jobId: string }): Promise<unknown>;
+}
+
+/**
+ * Поставить оповещение в очередь из любой службы.
+ *
+ * Разбирает очередь воркер, но события звонков рождаются в трёх местах:
+ * в воркере (WhatsApp), в службе сессий (Telegram) и в api (оператор
+ * принял или отклонил). Правило одно на всех: отметка об отправке
+ * ставится здесь же, и повтор того же события задачу не создаёт.
+ */
+export async function enqueueNotify(
+  pool: Pool,
+  queue: NotifyQueueLike,
+  tenantId: string,
+  event: NotifyEvent,
+  payload: NotifyPayload,
+  dedup: string,
+): Promise<boolean> {
+  const fresh = await withTenant(pool, tenantId, async (db) => {
+    const { rowCount } = await db.query(
+      `INSERT INTO notify_sent (tenant_id, dedup_key) VALUES ($1, $2)
+       ON CONFLICT (tenant_id, dedup_key) DO NOTHING`,
+      [tenantId, dedup],
+    );
+    return (rowCount ?? 0) > 0;
+  });
+  if (!fresh) return false;
+  await queue.add(
+    'notify',
+    { tenantId, event, payload, dedupKey: dedup },
+    // Двоеточия в ключе идемпотентности BullMQ не принимает.
+    { jobId: jobKey('nt', tenantId, dedup.replace(/[:]/g, '--')) },
+  );
+  return true;
 }

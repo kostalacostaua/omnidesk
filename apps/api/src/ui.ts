@@ -2610,7 +2610,51 @@ export const INBOX_HTML = `<!DOCTYPE html>
      и карточка, легшая на неё, прятала бы под ней «положить трубку». */
   #callDock{position:fixed;right:18px;bottom:82px;z-index:80;display:flex;flex-direction:column;gap:10px;
     width:340px;max-width:calc(100vw - 32px);pointer-events:none}
-  #callDock:empty{display:none}
+  #callCards{display:flex;flex-direction:column;gap:10px}
+  #callCards:empty,#callSheet:empty{display:none}
+  .callfull{position:fixed;inset:0;z-index:90;pointer-events:auto;display:flex;align-items:center;
+    justify-content:center;background:color-mix(in srgb,var(--bg) 82%,transparent);
+    -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);animation:cfIn .28s ease both}
+  @keyframes cfIn{from{opacity:0}to{opacity:1}}
+  .callfull .cfin{display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px;
+    max-width:100%}
+  .callfull .cfav{width:126px;height:126px;margin-bottom:30px;display:flex;align-items:center;
+    justify-content:center}
+  .callfull .cfav .avwrap{transform:scale(3);border-radius:50%;animation:callRing 1.6s ease-out infinite}
+  .callfull .cfn{font-family:var(--font-display);font-size:clamp(26px,5vw,40px);font-weight:700;color:var(--t1);
+    line-height:1.15;overflow-wrap:anywhere}
+  .callfull .cfs{font-size:16px;color:var(--t2);margin-top:10px}
+  .callfull .cfp{font-size:15px;color:var(--t3);margin-top:4px;font-variant-numeric:tabular-nums}
+  .callfull .cfb{display:flex;gap:64px;margin-top:52px}
+  .callfull .cfb div{display:flex;flex-direction:column;align-items:center;gap:12px;font-size:14px;
+    font-weight:600;color:var(--t2)}
+  .callfull .cfb button{width:78px;height:78px;border-radius:50%;border:0;cursor:pointer;display:flex;
+    align-items:center;justify-content:center;transition:transform .22s var(--spring)}
+  .callfull .cfb button:active{transform:scale(.92)}
+  .callfull .cfb button[disabled]{opacity:.55;cursor:default}
+  .callfull .cfb button svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:2;
+    stroke-linecap:round;stroke-linejoin:round}
+  .callfull .cfno{background:var(--crit);color:#fff}
+  .callfull .cfyes{background:var(--grad);color:var(--on-grad)}
+  .callfull .cfmin{margin-top:34px;border:0;background:none;color:var(--t2);font:inherit;font-size:14px;
+    cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  @media (prefers-reduced-motion: reduce){
+    .callfull{animation:none}
+    .callfull .cfav .avwrap{animation:none;box-shadow:0 0 0 2px rgba(37,193,101,.45)}
+  }
+  .csheet{gap:10px}
+  .csheet .csh{font-family:var(--font-display);font-size:14px;font-weight:700;color:var(--t1)}
+  .csheet label{display:flex;flex-direction:column;gap:4px}
+  .csheet label span{font-size:12px;color:var(--t3);font-weight:600}
+  .csheet input,.csheet textarea{width:100%;box-sizing:border-box;border:0;border-radius:14px;
+    background:var(--panel2);color:var(--t1);font:inherit;font-size:14px;padding:10px 12px;outline:none}
+  .csheet textarea{resize:vertical;min-height:64px;line-height:1.4}
+  .csheet input:focus,.csheet textarea:focus{box-shadow:0 0 0 2px var(--t1) inset}
+  .csheet .csl{font-size:12px;line-height:1.4;color:var(--t3)}
+  .csheet .csr{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .csheet .csr span{font-size:12.5px;color:var(--t2)}
+  .csheet .csr button{height:38px;padding:0 18px;border-radius:999px;border:0;font:inherit;font-size:13.5px;
+    font-weight:700;cursor:pointer;background:var(--t1);color:var(--panel)}
   .callc{pointer-events:auto;background:var(--panel);border:1px solid var(--line);border-radius:26px;
     box-shadow:var(--lift);padding:16px;display:flex;flex-direction:column;gap:14px;
     animation:callIn .42s var(--spring) both}
@@ -2673,6 +2717,8 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .calls-more{display:flex;justify-content:center;margin-top:14px}
   @media (max-width:820px){
     #callDock{left:12px;right:12px;top:12px;bottom:auto;width:auto;max-width:none}
+    .csheet input,.csheet textarea{font-size:16px}
+    #callDock{max-height:calc(100dvh - 24px);overflow-y:auto}
   }
   /* Кнопка звонка в шапке переписки. */
   #aCall svg{width:18px;height:18px}
@@ -4417,7 +4463,7 @@ function saveCall(result){
  */
 var CALL = { list:[], id:null, dir:null, pc:null, stream:null, muted:false, since:0, began:0,
   answered:false, busy:false, ask:null, gone:{}, tick:null, ring:null, last:null, polling:false,
-  tg:false, prov:null, ws:null, actx:null, st:null, meter:null };
+  tg:false, prov:null, ws:null, actx:null, st:null, meter:null, min:{}, sheet:null };
 
 /**
  * Включены ли звонки хотя бы на одном канале (или на этом).
@@ -4932,6 +4978,9 @@ function callHangup(){
 function callDrop(text){
   var conv = CALL.last && CALL.last.conversationId;
   callReport(true);
+  var sheet = CALL.sheet;
+  CALL.sheet = null;
+  if (sheet) callSheetSave(sheet, true).then(function(ok){ if (ok) toast(L('Картку клієнта збережено')) });
   callFree(CALL.pc, CALL.stream);
   if (CALL.id) CALL.gone[CALL.id] = 1;
   CALL.id = null; CALL.dir = null; CALL.prov = null; CALL.pc = null; CALL.stream = null;
@@ -5047,9 +5096,13 @@ function paintCalls(){
   if (!dock){
     dock = document.createElement('div');
     dock.id = 'callDock';
+    /* Карточки перерисовываются целиком при каждой перемене звонка, а
+       в форму клиента человек в это время печатает. Поэтому у формы
+       свой узел, и перерисовка карточек её не трогает. */
+    dock.innerHTML = '<div id="callCards"></div><div id="callSheet"></div>';
     document.body.appendChild(dock);
   }
-  var html = '', key = '', ringing = false;
+  var html = '', key = '', ringing = false, fullShown = false;
 
   if (CALL.id && CALL.last){
     var m = CALL.last;
@@ -5079,7 +5132,32 @@ function paintCalls(){
     if (c.id === CALL.id || c.direction !== 'in' || c.state !== 'ringing' || CALL.gone[c.id]) return;
     var wait = CALL.busy === c.id;
     if (!wait && !CALL.id) ringing = true;
-    key += 'in:' + c.id + ':' + (wait ? 1 : 0) + ':' + (CALL.id ? 1 : 0) + '|';
+    /* Входящий — на весь экран: это единственное, что сейчас важно, и
+       искать его в углу не надо. Свернуть можно, если разговор по
+       переписке важнее; во время своего разговора второй вызов экран
+       не занимает. */
+    var full = !CALL.id && !CALL.min[c.id] && !fullShown;
+    key += 'in:' + c.id + ':' + (wait ? 1 : 0) + ':' + (CALL.id ? 1 : 0) + ':' + (full ? 1 : 0) + '|';
+    if (full){
+      fullShown = true;
+      html += '<div class="callfull" role="dialog" aria-label="' + esc(L('Вхідний дзвінок')) + '"><div class="cfin">' +
+        '<div class="cfav">' +
+          chAvatar(c.provider === 'tg' ? 'telegram_user' : 'whatsapp', c.contactId, c.name || c.phone) + '</div>' +
+        '<div class="cfn">' + esc(c.name || c.phone || L('Без імені')) + '</div>' +
+        '<div class="cfs">' + esc(wait ? L('Зʼєднуємо…') : L('Вхідний дзвінок') + ' · ' + callChName(c)) + '</div>' +
+        (c.phone && c.name ? '<div class="cfp">' + esc(c.phone) + '</div>' : '') +
+        '<div class="cfb">' +
+          '<div><button class="cfno" data-cno="' + esc(c.id) + '"' + (wait ? ' disabled' : '') +
+            ' aria-label="' + esc(L('Відхилити')) + '">' + icon('phoneOff') + '</button><span>' +
+            esc(L('Відхилити')) + '</span></div>' +
+          '<div><button class="cfyes" data-cyes="' + esc(c.id) + '"' + (wait ? ' disabled' : '') +
+            ' aria-label="' + esc(L('Прийняти')) + '">' + icon('phone') + '</button><span>' +
+            esc(L('Прийняти')) + '</span></div>' +
+        '</div>' +
+        '<button class="cfmin" data-cmin="' + esc(c.id) + '">' + esc(L('Згорнути')) + '</button>' +
+        '</div></div>';
+      return;
+    }
     html += '<div class="callc' + (wait ? '' : ' ring') + '">' + callWho(c) +
       '<span>' + esc(wait ? L('Зʼєднуємо…') : L('Вхідний дзвінок') + ' · ' + callChName(c)) + '</span></div></div>' +
       '<div class="cb">' +
@@ -5112,7 +5190,10 @@ function paintCalls(){
 
   if (dock.dataset.key !== key){
     dock.dataset.key = key;
-    dock.innerHTML = html;
+    el('callCards').innerHTML = html;
+    Array.prototype.forEach.call(dock.querySelectorAll('[data-cmin]'), function(b){
+      b.onclick = function(){ CALL.min[b.dataset.cmin] = 1; paintCalls() };
+    });
     Array.prototype.forEach.call(dock.querySelectorAll('[data-cyes]'), function(b){
       b.onclick = function(){ callAccept(b.dataset.cyes) };
     });
@@ -5128,7 +5209,117 @@ function paintCalls(){
   callRing(ringing);
   callClock();
   callMeterPaint();
+  callSheetSync();
   callNav();
+}
+
+/*
+ * Форма клиента на время разговора.
+ *
+ * Пока человек говорит, ему нужно записывать: как зовут, куда писать,
+ * о чём договорились. Форма открывается вместе со звонком, уже
+ * заполненная тем, что известно, и сохраняет в карточку клиента — ту
+ * же, что справа в диалоге. Несохранённое сохраняется само, когда
+ * разговор закончен: забытая кнопка не должна стоить записи.
+ */
+function callSheetSync(){
+  var box = el('callSheet');
+  if (!box) return;
+  var conv = CALL.id && CALL.last ? CALL.last.conversationId : null;
+  if (!conv){
+    if (box.innerHTML) box.innerHTML = '';
+    return;
+  }
+  if (CALL.sheet && CALL.sheet.call === CALL.id) return;
+  var m = CALL.last;
+  var sh = CALL.sheet = { call: CALL.id, conv: conv, contactId: m.contactId || null,
+    nm: m.name || '', ph: m.phone || '', em: '', note: '', t:{}, busy:false, last:'' };
+  sh.o = { nm: sh.nm, ph: sh.ph, em: '' };
+  callSheetDraw();
+  api('/conversations/' + conv + '/card').then(function(d){
+    if (CALL.sheet !== sh || !d || !d.contact) return;
+    var ct = d.contact;
+    sh.contactId = ct.id;
+    sh.o = { nm: ct.display_name || '', ph: ct.phone_e164 || '', em: ct.email || '' };
+    // Что человек уже успел набрать, ответ сервера не затирает.
+    ['nm', 'ph', 'em'].forEach(function(f){ if (!sh.t[f]) sh[f] = sh.o[f] });
+    var notes = d.notes || [];
+    sh.last = notes.length ? String(notes[0].body || '') : '';
+    callSheetDraw();
+  }).catch(function(){});
+}
+
+function callSheetDraw(){
+  var box = el('callSheet'), sh = CALL.sheet;
+  if (!box || !sh) return;
+  // Перерисовка посреди набора сбила бы курсор: поля только дозаполняем.
+  if (el('csNm')){
+    [['csNm','nm'],['csPh','ph'],['csEm','em']].forEach(function(x){
+      var n = el(x[0]);
+      if (n && !sh.t[x[1]] && document.activeElement !== n) n.value = sh[x[1]] || '';
+    });
+    if (el('csLast')){
+      el('csLast').textContent = sh.last ? L('Остання нотатка: ') + sh.last.slice(0, 160) : '';
+      el('csLast').style.display = sh.last ? '' : 'none';
+    }
+    return;
+  }
+  var f = function(id, key, label, type){
+    return '<label><span>' + esc(label) + '</span><input id="' + id + '" data-cs="' + key + '" type="' + type +
+      '" autocomplete="off" value="' + esc(sh[key] || '') + '"></label>';
+  };
+  box.innerHTML = '<div class="callc csheet">' +
+    '<div class="csh">' + esc(L('Картка клієнта')) + '</div>' +
+    f('csNm', 'nm', L('Імʼя'), 'text') + f('csPh', 'ph', L('Телефон'), 'tel') + f('csEm', 'em', L('Пошта'), 'email') +
+    '<label><span>' + esc(L('Нотатка до розмови')) + '</span><textarea id="csNote" data-cs="note" rows="3" placeholder="' +
+      esc(L('Про що домовились')) + '">' + esc(sh.note || '') + '</textarea></label>' +
+    '<div class="csl" id="csLast" style="display:none"></div>' +
+    '<div class="csr"><span id="csOk"></span><button class="soft" id="csSave">' + esc(L('Зберегти')) + '</button></div>' +
+    '</div>';
+  Array.prototype.forEach.call(box.querySelectorAll('[data-cs]'), function(n){
+    n.oninput = function(){ sh[n.dataset.cs] = n.value; sh.t[n.dataset.cs] = 1 };
+  });
+  el('csSave').onclick = function(){ callSheetSave(sh, false) };
+}
+
+function callSheetSave(sh, quiet){
+  if (!sh || !sh.contactId || sh.busy) return Promise.resolve(false);
+  var body = {}, changed = false;
+  [['nm','displayName'],['ph','phone'],['em','email']].forEach(function(f){
+    var v = (sh[f[0]] || '').trim();
+    // Пустое поле — «не знаю», а не «сотри»: известное не затираем.
+    if (v && v !== (sh.o[f[0]] || '')){ body[f[1]] = v; changed = true }
+  });
+  var note = (sh.note || '').trim();
+  if (!changed && !note) return Promise.resolve(false);
+  sh.busy = true;
+  var jobs = [];
+  if (changed) jobs.push(api('/contacts/' + sh.contactId, { method:'PATCH', body: body }));
+  if (note) jobs.push(api('/contacts/' + sh.contactId + '/notes', { method:'POST', body:{ body: note } }));
+  return Promise.all(jobs).then(function(){
+    sh.busy = false;
+    if (body.displayName) sh.o.nm = body.displayName;
+    if (body.phone) sh.o.ph = body.phone;
+    if (body.email) sh.o.em = body.email;
+    if (note){
+      sh.last = note; sh.note = ''; delete sh.t.note;
+      if (CALL.sheet === sh && el('csNote')) el('csNote').value = '';
+    }
+    if (CALL.sheet === sh){
+      callSheetDraw();
+      if (el('csOk')){
+        el('csOk').textContent = L('збережено');
+        setTimeout(function(){ if (el('csOk')) el('csOk').textContent = '' }, 2000);
+      }
+    }
+    refresh();
+    if (current === sh.conv) loadCard();
+    return true;
+  }).catch(function(e){
+    sh.busy = false;
+    if (!quiet) showErr(e);
+    return false;
+  });
 }
 
 /*
@@ -5180,7 +5371,7 @@ function tabCalls(more){
       var bad = r.result !== 'answered';
       return '<tr data-conv="' + esc(r.conversationId) + '">' +
         '<td class="cwhen"><b>' + esc(clockTime(r.at)) + '</b><span>' + esc(fmtDate(r.at)) + '</span></td>' +
-        '<td><div class="cwho">' + chAvatar(r.channelType, r.contactId, r.name || r.phone, 34) +
+        '<td><div class="cwho">' + chAvatar(r.channelType, r.contactId, r.name || r.phone) +
           '<div><b>' + esc(r.name || r.phone || L('Без імені')) + '</b>' +
           (r.phone && r.name ? '<span>' + esc(r.phone) + '</span>' : '') + '</div></div></td>' +
         '<td><span class="cres' + (bad ? ' bad' : '') + '">' + icon(bad ? 'phoneOff' : 'phone') +
@@ -9028,12 +9219,6 @@ function waSigned(r){
   tabChannels();
 }
 
-function metaBeta(){
-  return L('<div class="warnbox">Канал у закритому тесті: застосунок проходить перевірку Meta. ') +
-    L('До її завершення підключити можуть лише запрошені акаунти — напишіть нам, додамо вас ') +
-    L('у тестувальники.</div>');
-}
-
 function chIcon(type){
   var g = ICON_SVG[ICON_OF[type] || ''] || ICON_SVG.custom;
   return '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + g + '</svg>';
@@ -9188,7 +9373,7 @@ function tabChannels(){
 
       '<div class="tile" id="metaCard"><div class="t1"><div class="chico instagram">' + chIcon('instagram') + '</div>' +
       L('<div><div class="ttl">Instagram і Messenger</div><div class="sub">Через сторінку Facebook</div></div></div>') +
-      '<div id="metaBody">' + metaBeta() +
+      '<div id="metaBody">' +
       L('<div class="sub" style="white-space:normal">Увійдіть під акаунтом, який керує ') +
       L('сторінкою. Instagram має бути професійним акаунтом і привʼязаний до цієї сторінки.</div>') +
       L('<div class="acts"><button id="metaGo">Увійти через Facebook</button></div>') +

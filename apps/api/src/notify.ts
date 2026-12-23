@@ -741,7 +741,7 @@ self.addEventListener('push', function(event){
      с той же меткой: первое сообщение звонит, второе и все следующие
      приходят беззвучно. Со стороны это выглядит ровно как «пуш не
      работает», и выглядело. */
-  event.waitUntil(self.registration.showNotification(title, {
+  var opts = {
     body: data.body || '',
     icon: '/favicon.svg',
     badge: '/favicon.svg',
@@ -750,7 +750,35 @@ self.addEventListener('push', function(event){
     vibrate: [90, 50, 90],
     timestamp: Date.now(),
     data: { link: data.link || '/' }
-  }));
+  };
+  /* Звонок — не сообщение. Карточка вызова держится на экране, пока
+     её не тронут, и вибрирует как вызов. У всех пушей одного звонка
+     метка общая: «пропущен» встаёт на место «звонит», а не рядом.
+     Когда звонок приняли или отклонили в кабинете, карточку убираем:
+     показываем тихую замену (браузер требует что-то показать на каждый
+     пуш) и через пару секунд закрываем её. */
+  if (data.call){
+    opts.tag = 'call-' + (data.callId || '');
+    if (data.call === 'ring'){
+      opts.requireInteraction = true;
+      opts.vibrate = [500, 250, 500, 250, 500, 250, 500, 250, 500];
+    } else {
+      opts.renotify = false;
+      delete opts.vibrate;
+      if (data.call === 'end') opts.silent = true;
+    }
+  }
+  var shown = self.registration.showNotification(title, opts);
+  if (data.call === 'end'){
+    shown = shown.then(function(){
+      return new Promise(function(done){ setTimeout(done, 2500) });
+    }).then(function(){
+      return self.registration.getNotifications({ tag: opts.tag });
+    }).then(function(list){
+      list.forEach(function(n){ n.close() });
+    });
+  }
+  event.waitUntil(shown);
 });
 
 self.addEventListener('notificationclick', function(event){

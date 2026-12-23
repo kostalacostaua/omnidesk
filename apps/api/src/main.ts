@@ -4,6 +4,9 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import {
   QUEUE_INBOUND,
+  QUEUE_NOTIFY,
+  enqueueNotify,
+  type NotifyJob,
   QUEUE_OUTBOUND,
   QUEUE_MEDIA,
   QUEUE_CRM_SYNC,
@@ -917,11 +920,20 @@ const CALLS_GRAPH_ROOT = /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.te
   ? (process.env['META_GRAPH_ROOT'] as string)
   : '';
 
+/* Очередь оповещений разбирает воркер; отсюда в неё кладётся одно:
+   «звонок принят или отклонён», чтобы карточка вызова ушла с телефонов. */
+const callNotifyQueue = new Queue<NotifyJob>(QUEUE_NOTIFY, {
+  connection: redis,
+  defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 500 },
+});
+
 registerCalls(app, {
   pool,
   masterKey,
   requireAuth: (req) => requireAuth(req as never),
   redis,
+  callEnded: (tenantId, payload, dedup) =>
+    enqueueNotify(pool, callNotifyQueue, tenantId, 'message.new', payload, dedup),
   ...(CALLS_GRAPH_ROOT ? { graphRoot: CALLS_GRAPH_ROOT } : {}),
 });
 

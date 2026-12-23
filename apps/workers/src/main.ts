@@ -1197,6 +1197,8 @@ async function handleWaCall(channel: ChannelRow, ev: WaCallEvent): Promise<void>
           channel: 'whatsapp',
           channelId: channel.id,
           conversationId,
+          call: 'ring',
+          callId: ev.callId,
         },
         `call:${ev.callId}`,
       );
@@ -1241,6 +1243,27 @@ async function handleWaCall(channel: ChannelRow, ev: WaCallEvent): Promise<void>
     ...(seconds > 0 ? { seconds: String(seconds) } : {}),
     ...(ev.error ? { error: ev.error } : {}),
   }, { ttl: WA_CALL_ENDED_TTL });
+
+  /* Карточка вызова на телефонах не должна висеть после конца звонка.
+     Пропущенный остаётся в шторке уже как пропущенный; принятый или
+     отклонённый убирается (обычно его ещё раньше убрал api). */
+  if (direction === 'in' && conversationId) {
+    const missed = result === 'no_answer';
+    await notifier.notify(
+      tenantId,
+      'message.new',
+      {
+        who: st.peerName ?? (peer ? '+' + peer : null),
+        text: missed ? 'Пропущений дзвінок у WhatsApp' : 'Дзвінок завершено',
+        channel: 'whatsapp',
+        channelId: channel.id,
+        conversationId,
+        call: missed ? 'missed' : 'end',
+        callId: ev.callId,
+      },
+      `${missed ? 'call-missed' : 'call-end'}:${ev.callId}`,
+    ).catch(() => undefined);
+  }
 
   log('info', 'Звонок WhatsApp завершён', {
     channelId: channel.id, callId: ev.callId, direction, result, seconds,

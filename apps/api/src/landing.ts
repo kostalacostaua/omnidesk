@@ -116,22 +116,35 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "desk.4": "Відповідь за клієнтом",
     "channels.1": "Звідки приходять повідомлення",
     "channels.2": "Клієнт пише туди, куди звик, і нічого нового не помічає. Ви відповідаєте зі скриньки, а відповідь іде в той самий месенджер від вашого акаунта.",
-    "channels.3": "закритий тест",
     "channels.4": "Повідомлення бізнес-акаунту, відповіді з імені акаунта, історії та реакції.",
     "channels.5": "Повідомлення сторінці. Відповідь оператора доходить і через добу.",
     "channels.6": "працює",
-    "channels.7": "Номер компанії через Cloud API. Поза вікном 24 годин — погоджені шаблони.",
+    "channels.7": "Номер компанії через Cloud API. Поза вікном 24 годин — погоджені шаблони. Дзвінки клієнтів приймаєте в кабінеті.",
     "channels.8": "Viber для бізнесу",
     "channels.9": "Клієнти пишуть на назву компанії. Підключення через офіційного партнера.",
     "channels.10": "Telegram-бот",
     "channels.11": "Клієнти пишуть боту компанії. Фото, файли, голосові, реакції.",
     "channels.12": "Telegram за номером",
-    "channels.13": "Ваш особистий номер як канал: вхід по QR, переписки приходять у скриньку.",
+    "channels.13": "Ваш особистий номер як канал: вхід по QR, переписки й дзвінки приходять у скриньку.",
     "channels.14": "Чат на сайті",
     "channels.15": "Один рядок коду — і кнопка чату на ваших сторінках. Переписка одразу в скриньці.",
     "channels.16": "Свій канал",
     "channels.17": "Маркетплейс, застосунок чи форма через API.",
-    "channels.18": "Instagram і Messenger зараз у закритому тесті: застосунок проходить перевірку Meta, і до її завершення підключити ці канали можуть лише запрошені акаунти. Напишіть нам — додамо вас у тестувальники. Решта каналів працює без обмежень.",
+    "calls.1": "Дзвінки там само, де переписка",
+    "calls.2": "Клієнт натискає кнопку дзвінка у WhatsApp чи Telegram, а оператор відповідає в кабінеті, через мікрофон браузера. Окремий телефон чи застосунок для цього не потрібні.",
+    "calls.3": "WhatsApp Business",
+    "calls.4": "Вхідні дзвінки на номер компанії безкоштовні. Клієнту можна подзвонити й першим — після його згоди, яку кабінет запросить сам; хвилини таких дзвінків тарифікує Meta.",
+    "calls.5": "Telegram за номером",
+    "calls.6": "Дзвінки на підключений номер приходять у кабінет, а набрати клієнта можна просто з розмови.",
+    "calls.7": "Вхідний на весь екран",
+    "calls.8": "Коли дзвонять, кабінет показує виклик на весь екран: хто дзвонить і з якого каналу. Прийняти чи відхилити — одна кнопка.",
+    "calls.14": "Сповіщення на телефон",
+    "calls.15": "Кабінет закритий — про дзвінок повідомить сповіщення на телефоні. Пропущений дзвінок піднімає розмову в черзі.",
+    "calls.9": "Картка клієнта під рукою",
+    "calls.10": "Під час розмови поруч відкрита форма клієнта з усім, що вже відомо. Імʼя, пошту й нотатку про домовленості записуєте одразу, поки говорите.",
+    "calls.11": "Журнал дзвінків",
+    "calls.12": "Коли дзвонили, хто говорив і скільки тривала розмова — в окремому розділі та у стрічці самої розмови.",
+    "calls.13": "Дзвінки WhatsApp і Telegram у кабінеті",
     "trust.1": "Ви відкриваєте нам листування з клієнтами. Ось що ми з ним робимо",
     "trust.2": "Хто бачить переписку",
     "trust.3": "Тільки ваша команда. Ролей чотири: власник, адміністратор, оператор і спостерігач. У журналі видно, хто відкривав розмову і хто вивантажував дані.",
@@ -333,22 +346,35 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "desk.4": "Waiting on the customer",
     "channels.1": "Where messages come from",
     "channels.2": "The customer writes where they always have and notices nothing new. You reply from the inbox, and the reply goes to the same messenger from your account.",
-    "channels.3": "closed beta",
     "channels.4": "Messages to the business account, replies in the account name, stories and reactions.",
     "channels.5": "Messages to the page. The operator reply arrives even a day later.",
     "channels.6": "live",
-    "channels.7": "The company number through Cloud API. Outside the 24-hour window, approved templates.",
+    "channels.7": "The company number through Cloud API. Outside the 24-hour window, approved templates. Customer calls are answered in the workspace.",
     "channels.8": "Viber for Business",
     "channels.9": "Customers write to the company name. Connected through an official partner.",
     "channels.10": "Telegram bot",
     "channels.11": "Customers write to the company bot. Photos, files, voice messages, reactions.",
     "channels.12": "Telegram by number",
-    "channels.13": "Your personal number as a channel: log in by QR, conversations arrive in the inbox.",
+    "channels.13": "Your personal number as a channel: log in by QR, conversations and calls arrive in the inbox.",
     "channels.14": "Website chat",
     "channels.15": "One line of code and a chat button appears on your pages. The conversation is in the inbox right away.",
     "channels.16": "Your own channel",
     "channels.17": "A marketplace, an app or a form through the API.",
-    "channels.18": "Instagram and Messenger are in closed beta: the app is under review by Meta, and until that is done only invited accounts can connect these channels. Write to us and we will add you as a tester. Every other channel works without limits.",
+    "calls.1": "Calls live where the conversation is",
+    "calls.2": "The customer taps the call button in WhatsApp or Telegram, and the agent answers in the workspace through the browser microphone. No separate phone or app is needed.",
+    "calls.3": "WhatsApp Business",
+    "calls.4": "Incoming calls to the company number are free. You can also call a customer first, once they agree — the workspace asks for that consent itself; Meta charges for the minutes of such calls.",
+    "calls.5": "Telegram by number",
+    "calls.6": "Calls to the connected number arrive in the workspace, and you can call a customer straight from the conversation.",
+    "calls.7": "Incoming calls take the full screen",
+    "calls.8": "When someone calls, the workspace shows the call full screen: who is calling and on which channel. Accept or decline with one button.",
+    "calls.14": "A notification on the phone",
+    "calls.15": "With the workspace closed, a notification on the phone tells you about the call. A missed call moves the conversation up the queue.",
+    "calls.9": "The customer card at hand",
+    "calls.10": "During the call a customer form sits next to it, filled with everything already known. You write down the name, the email and a note on what was agreed while you talk.",
+    "calls.11": "Call history",
+    "calls.12": "When the call happened, who talked and for how long — in a separate section and in the conversation itself.",
+    "calls.13": "WhatsApp and Telegram calls in the workspace",
     "trust.1": "You open your customer conversations to us. Here is what we do with them",
     "trust.2": "Who sees the conversations",
     "trust.3": "Only your team. There are four roles: owner, administrator, operator and observer. The log shows who opened a conversation and who exported data.",
@@ -1036,8 +1062,8 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
   <h2 class="rv" data-t="channels.1"></h2>
   <p class="lead rv" data-t="channels.2"></p>
   <div class="grid">
-    <div class="tile chn"><span class="ico" style="--c:var(--c-ig)"><svg class="i"><use href="#i-ig"/></svg></span><div><b>Instagram Direct</b><br><span class="st" data-t="channels.3"></span></div><p data-t="channels.4"></p></div>
-    <div class="tile chn"><span class="ico" style="--c:var(--c-ms)"><svg class="i"><use href="#i-ms"/></svg></span><div><b>Facebook Messenger</b><br><span class="st" data-t="channels.3"></span></div><p data-t="channels.5"></p></div>
+    <div class="tile chn"><span class="ico" style="--c:var(--c-ig)"><svg class="i"><use href="#i-ig"/></svg></span><div><b>Instagram Direct</b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.4"></p></div>
+    <div class="tile chn"><span class="ico" style="--c:var(--c-ms)"><svg class="i"><use href="#i-ms"/></svg></span><div><b>Facebook Messenger</b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.5"></p></div>
     <div class="tile chn"><span class="ico" style="--c:var(--c-wa)"><svg class="i"><use href="#i-wa"/></svg></span><div><b>WhatsApp Business</b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.7"></p></div>
     <div class="tile chn"><span class="ico" style="--c:var(--c-vb)"><svg class="i"><use href="#i-vb"/></svg></span><div><b data-t="channels.8"></b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.9"></p></div>
     <div class="tile chn"><span class="ico" style="--c:var(--c-tg)"><svg class="i"><use href="#i-tg"/></svg></span><div><b data-t="channels.10"></b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.11"></p></div>
@@ -1045,7 +1071,19 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
     <div class="tile chn"><span class="ico" style="--c:var(--c-wb)"><svg class="i"><use href="#i-wb"/></svg></span><div><b data-t="channels.14"></b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.15"></p></div>
     <div class="tile chn"><span class="ico" style="--c:var(--c-api)"><svg class="i"><use href="#i-api"/></svg></span><div><b data-t="channels.16"></b><br><span class="st on" data-t="channels.6"></span></div><p data-t="channels.17"></p></div>
   </div>
-  <p class="note tile" data-t="channels.18"></p>
+</section>
+
+<section class="sec wrap" id="calls">
+  <h2 class="rv" data-t="calls.1"></h2>
+  <p class="lead rv" data-t="calls.2"></p>
+  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr))">
+    <div class="tile qa"><h3 data-t="calls.3"></h3><p data-t="calls.4"></p></div>
+    <div class="tile qa"><h3 data-t="calls.5"></h3><p data-t="calls.6"></p></div>
+    <div class="tile qa"><h3 data-t="calls.7"></h3><p data-t="calls.8"></p></div>
+    <div class="tile qa"><h3 data-t="calls.14"></h3><p data-t="calls.15"></p></div>
+    <div class="tile qa"><h3 data-t="calls.9"></h3><p data-t="calls.10"></p></div>
+    <div class="tile qa"><h3 data-t="calls.11"></h3><p data-t="calls.12"></p></div>
+  </div>
 </section>
 
 <section class="sec wrap" id="trust">
@@ -1077,6 +1115,7 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
         <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="price.10"></bdi></li>
         <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="price.11"></bdi></li>
         <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="price.12"></bdi></li>
+        <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="calls.13"></bdi></li>
         <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="price.13"></bdi></li>
         <li><span class="ck on"><svg class="i"><use href="#i-ok"/></svg></span><bdi data-t="price.14"></bdi></li>
       </ul>

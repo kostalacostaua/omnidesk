@@ -11,6 +11,9 @@ import { startWa } from './wa.js';
 import { startTgCalls, type CallSession } from './tg-calls.js';
 import {
   QUEUE_INBOUND,
+  QUEUE_NOTIFY,
+  enqueueNotify,
+  type NotifyJob,
   QUEUE_MTPROTO_LOGIN,
   QUEUE_MTPROTO_OUT,
   createPool,
@@ -109,12 +112,20 @@ const live = new Map<string, Live>();
 const callsSub = process.env['TG_CALLS'] === '1'
   ? new Redis(REDIS_URL, { maxRetriesPerRequest: null, family: 0 })
   : null;
+const notifyQueue = callsSub
+  ? new Queue<NotifyJob>(QUEUE_NOTIFY, {
+      connection,
+      defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 500, removeOnFail: 500 },
+    })
+  : null;
 const tgCalls = callsSub
   ? startTgCalls({
       redis: connection,
       sub: callsSub,
       pool,
       log,
+      notify: (tenantId, payload, dedup) =>
+        notifyQueue ? enqueueNotify(pool, notifyQueue, tenantId, 'message.new', payload, dedup) : Promise.resolve(false),
       session: (channelId) => live.get(channelId) as CallSession | undefined,
       resolveUser: async (session, peerId) => {
         const hash = await withTenant(pool, session.tenantId, async (db) => {

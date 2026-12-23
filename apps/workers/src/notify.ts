@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import webpush from 'web-push';
 import type { Pool } from 'pg';
@@ -343,6 +344,7 @@ export function createNotifier(deps: NotifyDeps) {
     title: string,
     body: string,
     link: string,
+    call?: { kind: 'ring' | 'missed' | 'end'; id: string },
   ): Promise<void> {
     if (!pushReady) {
       throw new UnrecoverableError('Пуш не налаштований на сервері: немає ключів VAPID');
@@ -357,7 +359,21 @@ export function createNotifier(deps: NotifyDeps) {
     });
     if (!subs.length) throw new UnrecoverableError('Ніхто не підписався на пуш');
 
-    const payload = JSON.stringify({ title, body, link });
+    const payload = JSON.stringify({
+      title, body, link,
+      ...(call ? { call: call.kind, callId: call.id } : {}),
+    });
+    /* Вызов ждёт секунды, а не час: пуш о звонке, дошедший через десять
+       минут, хуже, чем недошедший. Поэтому он срочный и короткоживущий,
+       а тема у всех пушей одного звонка общая — пуш-сервис заменит
+       недоставленный «звонит» на «пропущен», а не покажет оба. */
+    const options = call
+      ? {
+          TTL: call.kind === 'ring' ? 45 : 3600,
+          urgency: (call.kind === 'ring' ? 'high' : 'normal') as 'high' | 'normal',
+          topic: createHash('sha1').update(call.id).digest('hex').slice(0, 32),
+        }
+      : { TTL: 3600 };
     const dead: string[] = [];
     let sent = 0;
     let lastError = '';
@@ -367,7 +383,7 @@ export function createNotifier(deps: NotifyDeps) {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           payload,
-          { TTL: 3600 },
+          options,
         );
         sent += 1;
       } catch (err) {
@@ -401,14 +417,20 @@ export function createNotifier(deps: NotifyDeps) {
     const link = message.path ? `${appUrl.replace(/\/+$/, '')}${message.path}` : '';
     const failures: string[] = [];
 
+    const callKind = job.payload.call ?? null;
+    const call = callKind && job.payload.callId ? { kind: callKind, id: job.payload.callId } : undefined;
+
     for (const target of targets) {
+      // «Звонок принят» нужен только затем, чтобы убрать карточку вызова
+      // с телефонов. В Telegram и на почту о нём писать незачем.
+      if (callKind === 'end' && target.kind !== 'push') continue;
       try {
         if (target.kind === 'telegram') {
           await sendTelegram(job.tenantId, target, telegramText(message, appUrl));
         } else if (target.kind === 'email') {
           await sendEmail(target.config, message.title, message.body, link);
         } else {
-          await sendPush(job.tenantId, message.title, message.body, link);
+          await sendPush(job.tenantId, message.title, message.body, link, call);
         }
         await markTarget(job.tenantId, target.id, null);
       } catch (err) {

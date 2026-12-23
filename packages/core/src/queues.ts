@@ -207,6 +207,8 @@ export interface NotifyJob {
     waitingMinutes?: number | null;
     email?: string | null;
     phone?: string | null;
+    call?: 'ring' | 'missed' | 'end' | null;
+    callId?: string | null;
   };
   /** Ключ идемпотентности: одно событие — одно оповещение. */
   dedupKey: string;

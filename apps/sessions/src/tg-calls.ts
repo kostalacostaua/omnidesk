@@ -17,6 +17,7 @@ import {
   withTenant,
   writeCallLog,
   type CallRedis,
+  type NotifyPayload,
   type Pool,
   type WaCallState,
 } from '@omnidesk/core';
@@ -75,6 +76,8 @@ export interface TgCallsDeps {
   resolveUser: (session: CallSession, peerId: string) => Promise<unknown>;
   /** Запущенная сессия по каналу. */
   session: (channelId: string) => CallSession | undefined;
+  /** Оповестить телефоны команды о звонке: звонит или пропущен. */
+  notify?: (tenantId: string, payload: NotifyPayload, dedup: string) => Promise<unknown>;
   /** Подмена библиотеки — для теста. */
   ntgcalls?: NtgModule;
 }
@@ -365,6 +368,15 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
     } catch (err) {
       log('warn', 'Отметка о звонке Telegram не записана', { callId: c.id, error: String(err) });
     }
+    if (c.direction === 'in') {
+      const missed = result === 'no_answer';
+      void deps.notify?.(c.session.tenantId, {
+        who: c.peerName ?? null,
+        text: missed ? 'Пропущений дзвінок у Telegram' : 'Дзвінок завершено',
+        channel: 'Telegram', channelId: c.session.channelId, conversationId: c.conversationId ?? null,
+        call: missed ? 'missed' : 'end', callId: c.id,
+      }, `${missed ? 'call-missed' : 'call-end'}:${c.id}`).catch(() => undefined);
+    }
     log('info', 'Звонок Telegram завершён', {
       callId: c.id, channelId: c.session.channelId, direction: c.direction, result, seconds,
       // Был ли в разговоре звук: сколько его ушло оператору и пришло от него.
@@ -446,6 +458,12 @@ export function startTgCalls(deps: TgCallsDeps): TgCalls | null {
       state: 'ringing', startedAt: String(c.startedAt),
     }, { index: true });
     log('info', 'Входящий звонок Telegram', { callId: c.id, channelId: session.channelId });
+    // Кабинет может быть закрыт: звонок должен дойти и до телефона.
+    void deps.notify?.(session.tenantId, {
+      who: c.peerName ?? null, text: 'Вхідний дзвінок у Telegram', channel: 'Telegram',
+      channelId: session.channelId, conversationId: c.conversationId ?? null,
+      call: 'ring', callId: c.id,
+    }, `call:${c.id}`).catch(() => undefined);
   }
 
   async function onPhoneCall(session: CallSession, pc: Record<string, unknown>): Promise<void> {
