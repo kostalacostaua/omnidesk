@@ -1,0 +1,13 @@
+{
+  "appId": "com.rozmovio.app",
+  "appName": "Rozmovio",
+  "webDir": "www",
+  "server": {
+    "url": "https://app.rozmovio.com/app",
+    "allowNavigation": ["app.rozmovio.com"]
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#F5F6F3"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "rozmovio-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Оболочка кабинета Rozmovio для iPhone и Android",
+  "scripts": {
+    "sync": "cap sync"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}
