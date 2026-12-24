@@ -1,8 +1,21 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import {
+  BITRIX_CONNECTOR,
+  BITRIX_OL_SCOPE,
   BITRIX_SCOPES,
   CrmError,
+  canSendFreeform,
+  isCommentChannel,
+  olConnect,
+  olDisconnect,
+  olEvent,
+  olLines,
+  olSetup,
+  olTokenHash,
+  olTokenMatches,
+  type ChannelType,
+  type OutboundJob,
   bitrixAmount,
   bitrixOrderFields,
   bitrixOrderReady,
@@ -58,7 +71,23 @@ export interface BitrixDeps {
   /** Наш внешний адрес: из него собирается путь обработчика. */
   appUrl: string;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** Очередь исходящих: ответ оператора из Битрикса уходит клиенту через неё. */
+  outboundQueue?: {
+    add: (name: string, data: OutboundJob, opts: { jobId: string }) => Promise<unknown>;
+  };
 }
+
+interface PortalRow {
+  install_key: string;
+  tenant_id: string;
+  member_id: string | null;
+  app_token_hash: string | null;
+  ol_line: number | null;
+  ol_on: boolean;
+  ol_error: string | null;
+}
+
+const PORTAL_COLS = 'install_key, tenant_id, member_id, app_token_hash, ol_line, ol_on, ol_error';
 
 interface ConnRow {
   id: string;
@@ -306,9 +335,10 @@ export function registerBitrix(app: FastifyInstance, deps: BitrixDeps): void {
 
       await withSystem(pool, 'портал Битрикса', async (db) => {
         await db.query(
-          `UPDATE bitrix_portals SET member_id = $2, domain = $3, linked_at = now()
+          `UPDATE bitrix_portals SET member_id = $2, domain = $3, linked_at = now(),
+                  app_token_hash = COALESCE($4, app_token_hash)
             WHERE install_key = $1`,
-          [key, hand.memberId, hand.domain],
+          [key, hand.memberId, hand.domain, hand.appToken ? olTokenHash(hand.appToken) : null],
         );
       });
 
@@ -316,6 +346,35 @@ export function registerBitrix(app: FastifyInstance, deps: BitrixDeps): void {
       // человек должен был бы вернуться к нам после установки, а он
       // уже стоит внутри Битрикса и считает дело сделанным.
       const saved = await connOf(owner.tenant_id);
+
+      /*
+       * Настройка коннектора в «Контакт-центре» Битрикса открывает этот
+       * же адрес. Человек нажал там «подключить» — значит, линию он уже
+       * выбрал, и спрашивать его второй раз у нас незачем.
+       */
+      if (hand.placement === 'SETTING_CONNECTOR') {
+        let line = 0;
+        try {
+          line = Number((JSON.parse(hand.options || '{}') as Record<string, unknown>)['LINE']) || 0;
+        } catch {
+          line = 0;
+        }
+        if (!line) return html('Бітрікс не повідомив, яку лінію підключати. Відкрийте налаштування каналу ще раз.', false);
+        try {
+          const link = await bitrixLink({
+            pool, masterKey, tenantId: owner.tenant_id, rowId: saved?.id ?? '', creds,
+          });
+          await olOn(owner.tenant_id, key, link.call, line);
+        } catch (err) {
+          const why = err instanceof Error ? err.message : String(err);
+          log('warn', 'Открытая линия Битрикса не подключилась', { error: why });
+          return html(`Не вдалося підключити лінію: ${why}`, false);
+        }
+        return html(
+          'Rozmovio підключено до цієї відкритої лінії. Повідомлення клієнтів зʼявлятимуться в чатах Бітрікса.',
+          true,
+        );
+      }
       let widgets = 0;
       try {
         const link = await bitrixLink({
@@ -326,6 +385,9 @@ export function registerBitrix(app: FastifyInstance, deps: BitrixDeps): void {
           creds,
         });
         widgets = await bitrixBindWidgets(link.call, widgetUrl(deps), 'Rozmovio');
+        // Коннектор открытых линий — только если приложению дали на него
+        // право; без права установка остаётся прежней.
+        await olSetup(link.call, handlerUrl(key), `${handlerUrl(key)}/events`).catch(() => undefined);
       } catch (err) {
         log('warn', 'Виджеты Битрикса не поставились', {
           error: err instanceof Error ? err.message : String(err),
@@ -346,6 +408,257 @@ export function registerBitrix(app: FastifyInstance, deps: BitrixDeps): void {
   );
 
   /* ── Проверка связи ──────────────────────────────────────────── */
+
+  /* ── Открытые линии ───────────────────────────────────────────── */
+
+  async function portalOf(tenantId: string): Promise<PortalRow | null> {
+    return withSystem(pool, 'портал Битрикса', async (db) => {
+      const { rows } = await db.query<PortalRow>(
+        `SELECT ${PORTAL_COLS} FROM bitrix_portals
+          WHERE tenant_id = $1 AND member_id IS NOT NULL
+          ORDER BY linked_at DESC NULLS LAST LIMIT 1`,
+        [tenantId],
+      );
+      return rows[0] ?? null;
+    });
+  }
+
+  async function olState(key: string, patch: { on: boolean; line?: number | null; error?: string | null }) {
+    await withSystem(pool, 'открытая линия Битрикса', async (db) => {
+      await db.query(
+        `UPDATE bitrix_portals
+            SET ol_on = $2, ol_line = COALESCE($3, ol_line), ol_error = $4
+          WHERE install_key = $1`,
+        [key, patch.on, patch.line ?? null, patch.error ?? null],
+      );
+    });
+  }
+
+  /** Зарегистрировать коннектор, подписаться на ответы и включить его на линии. */
+  async function olOn(tenantId: string, key: string, call: BitrixCall, line: number): Promise<void> {
+    const before = await portalOf(tenantId);
+    await olSetup(call, handlerUrl(key), `${handlerUrl(key)}/events`);
+    await olConnect(call, line);
+    // Коннектор живёт на одной линии: со старой он снимается, иначе
+    // ответы оттуда приходили бы к нам, а новые сообщения шли бы мимо.
+    if (before?.ol_on && before.ol_line && before.ol_line !== line) {
+      await olDisconnect(call, before.ol_line).catch(() => undefined);
+    }
+    await olState(key, { on: true, line, error: null });
+    log('info', 'Открытая линия Битрикса подключена', { tenantId, line });
+  }
+
+  async function appLink(tenantId: string) {
+    const row = await connOf(tenantId);
+    const creds = row ? decryptJson<BitrixCreds>(masterKey, tenantId, row.creds_enc) : {};
+    if (!row || !creds.oauth || !creds.app) return null;
+    return bitrixLink({ pool, masterKey, tenantId, rowId: row.id, creds });
+  }
+
+  const olWhy = (err: unknown): { scope: boolean; detail: string } => {
+    const scope = err instanceof CrmError && (err.code === 'scope' || err.code === 'wrong_auth');
+    return {
+      scope,
+      detail: scope
+        ? `Застосунку в Бітріксі бракує права «Відкриті лінії» (${BITRIX_OL_SCOPE}). Додайте його в картці застосунку і перевстановіть.`
+        : err instanceof Error ? err.message : 'Бітрікс не відповів',
+    };
+  };
+
+  app.get('/settings/crm/bitrix/openlines', async (req, reply) => {
+    const a = requireAuth(req);
+    if (!a) return reply.code(401).send(auth401);
+
+    const portal = await portalOf(a.tenantId);
+    const base = {
+      connector: BITRIX_CONNECTOR, scopeName: BITRIX_OL_SCOPE,
+      on: Boolean(portal?.ol_on), line: portal?.ol_line ?? null, error: portal?.ol_error ?? null,
+    };
+    let link;
+    try {
+      link = await appLink(a.tenantId);
+    } catch (err) {
+      return { ...base, ready: true, scope: true, lines: [], error: olWhy(err).detail };
+    }
+    if (!link || !portal) return { ...base, ready: false, scope: false, lines: [] };
+
+    try {
+      return { ...base, ready: true, scope: true, lines: await olLines(link.call) };
+    } catch (err) {
+      const why = olWhy(err);
+      return { ...base, ready: true, scope: !why.scope, lines: [], error: why.scope ? null : why.detail };
+    }
+  });
+
+  app.post<{ Body: { line?: number } }>('/settings/crm/bitrix/openlines', async (req, reply) => {
+    const a = requireAuth(req);
+    if (!a) return reply.code(401).send(auth401);
+
+    const line = Number(req.body?.line);
+    if (!Number.isInteger(line) || line <= 0 || line > 2_000_000_000) {
+      return reply.code(400).send({ error: 'bad_line', detail: 'Оберіть відкриту лінію.' });
+    }
+    const portal = await portalOf(a.tenantId);
+    const link = await appLink(a.tenantId).catch(() => null);
+    if (!portal || !link) {
+      return reply.code(409).send({
+        error: 'not_installed',
+        detail: 'Спершу встановіть застосунок Rozmovio в Бітріксі — вебхуку відкриті лінії недоступні.',
+      });
+    }
+    try {
+      await olOn(a.tenantId, portal.install_key, link.call, line);
+    } catch (err) {
+      const why = olWhy(err);
+      return reply.code(422).send({ error: why.scope ? 'scope' : 'refused', detail: why.detail });
+    }
+    return { on: true, line };
+  });
+
+  app.delete('/settings/crm/bitrix/openlines', async (req, reply) => {
+    const a = requireAuth(req);
+    if (!a) return reply.code(401).send(auth401);
+
+    const portal = await portalOf(a.tenantId);
+    if (!portal) return { on: false };
+    if (portal.ol_line) {
+      const link = await appLink(a.tenantId).catch(() => null);
+      // У себя выключаем в любом случае: недоступный Битрикс не должен
+      // мешать перестать слать ему сообщения.
+      if (link) await olDisconnect(link.call, portal.ol_line).catch(() => undefined);
+    }
+    await olState(portal.install_key, { on: false, error: null });
+    log('info', 'Открытая линия Битрикса отключена', { tenantId: a.tenantId });
+    return { on: false };
+  });
+
+  /**
+   * Оператор ответил в Битриксе.
+   *
+   * Адрес знает только портал (ключ установки в нём случайный), а само
+   * событие сверяется по ключу приложения и опознавателю портала.
+   * Отвечаем 200 всегда: на отказ Битрикс повторяет событие, а
+   * повторять то, что мы не приняли по существу, незачем.
+   */
+  app.post<{ Params: { key: string } }>('/webhooks/bitrix/:key/events', async (req, reply) => {
+    const done = () => reply.code(200).send({ ok: true });
+
+    const key = String(req.params.key ?? '');
+    const portal = await withSystem(pool, 'портал Битрикса', async (db) => {
+      const { rows } = await db.query<PortalRow>(
+        `SELECT ${PORTAL_COLS} FROM bitrix_portals WHERE install_key = $1`,
+        [key],
+      );
+      return rows[0] ?? null;
+    });
+    if (!portal || !portal.member_id) return done();
+
+    const ev = olEvent((req.body ?? {}) as Record<string, unknown>);
+    if (!ev.memberId || ev.memberId !== portal.member_id) {
+      log('warn', 'Событие Битрикса от чужого портала', { ip: req.ip });
+      return done();
+    }
+    if (portal.app_token_hash) {
+      if (!olTokenMatches(ev.appToken, portal.app_token_hash)) {
+        log('warn', 'Событие Битрикса с чужим ключом приложения', { ip: req.ip });
+        return done();
+      }
+    } else if (ev.appToken) {
+      // Приложение ставили до открытых линий: ключ запоминается с
+      // первого события и дальше сверяется.
+      await withSystem(pool, 'портал Битрикса', async (db) => {
+        await db.query(
+          `UPDATE bitrix_portals SET app_token_hash = $2 WHERE install_key = $1 AND app_token_hash IS NULL`,
+          [key, olTokenHash(ev.appToken)],
+        );
+      });
+    } else {
+      return done();
+    }
+
+    if (ev.event !== 'ONIMCONNECTORMESSAGEADD' || ev.connector !== BITRIX_CONNECTOR) return done();
+    if (!portal.ol_on || !deps.outboundQueue) return done();
+
+    for (const r of ev.replies) {
+      try {
+        const made = await withTenant(pool, portal.tenant_id, async (db) => {
+          const { rows } = await db.query<{
+            id: string; channel_id: string; channel_type: ChannelType;
+            window_expires_at: Date | null; window_type: string | null;
+          }>(
+            `SELECT c.id, c.channel_id, ch.type AS channel_type, c.window_expires_at, c.window_type
+               FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+              WHERE c.id = $1 LIMIT 1`,
+            [r.conversationId],
+          );
+          const conv = rows[0];
+          if (!conv || isCommentChannel(conv.channel_type)) return null;
+
+          const { rows: dup } = await db.query(
+            `SELECT 1 FROM messages
+              WHERE conversation_id = $1 AND direction = 'out' AND content->'bitrix'->>'im' = $2 LIMIT 1`,
+            [conv.id, String(r.im)],
+          );
+          if (dup.length) return null;
+
+          const verdict = canSendFreeform(conv.channel_type, {
+            type: (conv.window_type as never) ?? 'none',
+            expiresAt: conv.window_expires_at,
+          });
+          const content = JSON.stringify({ text: r.text, bitrix: { im: r.im, operator: r.operatorId } });
+
+          if (!verdict.allowed) {
+            // Окно переписки закрыто: клиенту это не уйдёт. Сообщение
+            // остаётся в ленте с причиной, а «доставлено» Битриксу не ставим.
+            await db.query(
+              `INSERT INTO messages
+                 (tenant_id, conversation_id, channel_id, direction, sender_type, content, status, failure, sent_at)
+               VALUES ($1, $2, $3, 'out', 'agent', $4, 'failed', $5, now())`,
+              [portal.tenant_id, conv.id, conv.channel_id, content,
+                JSON.stringify({ reason: 'window_closed', detail: verdict.reason ?? '' })],
+            );
+            return null;
+          }
+
+          const { rows: ins } = await db.query<{ id: string }>(
+            `INSERT INTO messages
+               (tenant_id, conversation_id, channel_id, direction, sender_type, content, status, sent_at)
+             VALUES ($1, $2, $3, 'out', 'agent', $4, 'pending', now())
+             RETURNING id`,
+            [portal.tenant_id, conv.id, conv.channel_id, content],
+          );
+          await db.query(
+            `UPDATE conversations
+                SET last_message_at = now(), unread_count = 0,
+                    first_response_at = COALESCE(first_response_at, now()),
+                    human_replied_at = now()
+              WHERE id = $1`,
+            [conv.id],
+          );
+          return { messageId: ins[0]!.id, channelId: conv.channel_id, conversationId: conv.id };
+        });
+        if (!made) continue;
+
+        await deps.outboundQueue.add(
+          'send',
+          {
+            tenantId: portal.tenant_id,
+            channelId: made.channelId,
+            conversationId: made.conversationId,
+            messageId: made.messageId,
+            idempotencyKey: made.messageId,
+            bitrix: { im: r.im, chat: r.chat, line: ev.line || portal.ol_line || 0 },
+          },
+          { jobId: made.messageId },
+        );
+      } catch (err) {
+        log('error', 'Ответ из Битрикса не принят', {
+          tenantId: portal.tenant_id, error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return done();
+  });
 
   app.post('/settings/crm/bitrix/check', async (req, reply) => {
     const a = requireAuth(req);

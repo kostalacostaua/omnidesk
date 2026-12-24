@@ -85,7 +85,11 @@ export interface CrmSyncJob {
    * секунды и падает по чужим причинам, а передача чата должна
    * происходить мгновенно.
    */
-  kind?: 'find' | 'owner';
+  kind?: 'find' | 'owner' | 'openline' | 'ol_delivered';
+  /** Сообщение клиента для открытой линии Битрикса. */
+  openline?: { messageId: string; text: string; files: string[]; sentAt: string };
+  /** Ответ оператора из Битрикса ушёл клиенту: что отметить доставленным. */
+  delivered?: { im: number; chat: number; line: number; messageId: string };
   /** Почта того, кто взял диалог: по ней ищем сотрудника в CRM. */
   ownerEmail?: string | null;
 }
@@ -173,6 +177,8 @@ export interface OutboundJob {
    * а не притворяется сообщением.
    */
   kind?: 'message' | 'reaction' | 'read';
+  /** Сообщение написал оператор в Битриксе: после отправки ему ставится «доставлено». */
+  bitrix?: { im: number; chat: number; line: number };
   reaction?: { targetExternalId: string; emoji: string | null };
   /**
    * Отметка «прочитано» у провайдера.

@@ -3,6 +3,9 @@ import {
   CrmError,
   bitrixFindOrCreateVia,
   bitrixLink,
+  olDelivered,
+  olSend,
+  type BitrixCreds,
   crmSource,
   decryptJson,
   dropZohoToken,
@@ -352,7 +355,101 @@ export function createCrmSync(deps: CrmDeps) {
     }
   }
 
+  /**
+   * Открытая линия Битрикса.
+   *
+   * Два вида задач: сообщение клиента — в чат линии, и отметка
+   * «доставлено» на ответе оператора, когда он ушёл клиенту. Идут
+   * через ту же очередь, что и остальная связка с CRM: поход в Битрикс
+   * не должен задерживать ни запись сообщения, ни ответ бота.
+   *
+   * Отказ по существу (нет права, линия выключена) записывается в
+   * подключение и не повторяется; обрыв связи повторяет очередь.
+   */
+  async function openLine(job: CrmSyncJob): Promise<void> {
+    const portal = await withSystem(pool, 'открытая линия Битрикса', async (db) => {
+      const { rows } = await db.query<{ install_key: string; ol_line: number | null; ol_on: boolean; ol_error: string | null }>(
+        `SELECT install_key, ol_line, ol_on, ol_error FROM bitrix_portals
+          WHERE tenant_id = $1 AND member_id IS NOT NULL
+          ORDER BY linked_at DESC NULLS LAST LIMIT 1`,
+        [job.tenantId],
+      );
+      return rows[0] ?? null;
+    });
+    if (!portal?.ol_on || !portal.ol_line) return;
+
+    const noteError = async (text: string | null) => {
+      if ((portal.ol_error ?? null) === text) return;
+      await withSystem(pool, 'открытая линия Битрикса', async (db) => {
+        await db.query(`UPDATE bitrix_portals SET ol_error = $2 WHERE install_key = $1`, [
+          portal.install_key, text,
+        ]);
+      });
+    };
+
+    try {
+      const conn = await withTenant(pool, job.tenantId, async (db) => {
+        const { rows } = await db.query<{ id: string; creds_enc: Buffer }>(
+          `SELECT id, creds_enc FROM crm_connections WHERE kind = 'bitrix24' LIMIT 1`,
+        );
+        return rows[0] ?? null;
+      });
+      if (!conn) return;
+      const creds = decryptJson<BitrixCreds>(masterKey, job.tenantId, conn.creds_enc);
+      const link = await bitrixLink({ pool, masterKey, tenantId: job.tenantId, rowId: conn.id, creds });
+
+      if (job.kind === 'ol_delivered') {
+        if (!job.delivered || !job.conversationId) return;
+        await olDelivered(
+          link.call,
+          { im: job.delivered.im, chat: job.delivered.chat, line: job.delivered.line || portal.ol_line },
+          job.delivered.messageId,
+          job.conversationId,
+        );
+        return;
+      }
+
+      if (!job.openline || !job.conversationId) return;
+      const who = await withTenant(pool, job.tenantId, async (db) => {
+        const { rows } = await db.query<{ display_name: string | null; phone_e164: string | null }>(
+          `SELECT ct.display_name, ct.phone_e164
+             FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+            WHERE c.id = $1`,
+          [job.conversationId],
+        );
+        return rows[0] ?? null;
+      });
+
+      await olSend(link.call, portal.ol_line, {
+        conversationId: job.conversationId,
+        messageId: job.openline.messageId,
+        text: job.openline.text,
+        files: job.openline.files,
+        sentAt: new Date(job.openline.sentAt),
+        name: who?.display_name ?? '',
+        phone: who?.phone_e164 ?? null,
+        channel: crmSource(job.channelType),
+      });
+      await noteError(null);
+      log('info', 'Сообщение передано в открытую линию Битрикса', { conversationId: job.conversationId });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      const again = err instanceof CrmError
+        ? err.code === 'expired_token'
+        : !/Бітрікс не прийняв/.test(text);
+      log('warn', 'Открытая линия Битрикса отказала', { kind: job.kind, error: text.slice(0, 300) });
+      if (job.kind === 'openline') await noteError(text.slice(0, 300)).catch(() => undefined);
+      // Обрыв связи и истёкший токен стоит повторить; отказ по существу — нет.
+      if (again) throw err;
+    }
+  }
+
   return async function handleCrmSync(job: CrmSyncJob): Promise<void> {
+    if (job.kind === 'openline' || job.kind === 'ol_delivered') {
+      await openLine(job);
+      return;
+    }
+
     // Назначение ответственного — отдельный разговор: карточка уже
     // есть, искать и заводить нечего.
     if (job.kind === 'owner') {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import { createCrmSync } from './crm.js';
 import { createNotifier } from './notify.js';
@@ -2288,7 +2289,65 @@ async function announceChannelDown(
  * ответить боту. Оба вызываются из четырёх мест — по одному на канал, —
  * и собраны здесь, чтобы пятый канал не появился без оповещений.
  */
+/**
+ * Открытая линия Битрикса: включена ли она у компании.
+ *
+ * Спрашивается на каждом входящем, поэтому ответ живёт полминуты:
+ * таблица порталов крошечная, но ходить в неё на каждое сообщение
+ * каждой компании незачем.
+ */
+const olCache = new Map<string, { on: boolean; at: number }>();
+
+async function olEnabled(tenantId: string): Promise<boolean> {
+  const hit = olCache.get(tenantId);
+  if (hit && Date.now() - hit.at < 30_000) return hit.on;
+  const on = await withSystem(pool, 'открытая линия Битрикса', async (db) => {
+    const { rows } = await db.query(
+      `SELECT 1 FROM bitrix_portals WHERE tenant_id = $1 AND ol_on AND ol_line IS NOT NULL LIMIT 1`,
+      [tenantId],
+    );
+    return rows.length > 0;
+  });
+  if (olCache.size > 5000) olCache.clear();
+  olCache.set(tenantId, { on, at: Date.now() });
+  return on;
+}
+
+/** Сообщение клиента — в чат открытой линии. Ошибка здесь не должна задеть ни бота, ни раздачу. */
+async function mirrorOpenLine(msg: UnifiedMessage, conversationId: string): Promise<void> {
+  try {
+    if (msg.direction !== 'in' || isCommentChannel(msg.channelType)) return;
+    if (!(await olEnabled(msg.tenantId))) return;
+    const text = typeof msg.content.text === 'string' ? msg.content.text : '';
+    const files = (msg.content.attachments ?? []).map((a) => a.type);
+    await crmQueue.add(
+      'sync',
+      {
+        tenantId: msg.tenantId,
+        contactId: '',
+        conversationId,
+        channelType: msg.channelType,
+        kind: 'openline',
+        openline: {
+          messageId: msg.externalId,
+          text: text.slice(0, 4000),
+          files,
+          sentAt: msg.sentAt.toISOString(),
+        },
+      },
+      {
+        jobId: jobKey('ol', createHash('sha1').update(`${msg.channelId}|${msg.externalId}`).digest('hex')),
+      },
+    );
+  } catch (err) {
+    log('warn', 'Сообщение не поставлено в открытую линию', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 async function onInbound(msg: UnifiedMessage, conversationId: string): Promise<number> {
+  await mirrorOpenLine(msg, conversationId);
   await assignConversation(msg, conversationId);
   await announceNew(msg, conversationId);
   return runBot(msg, conversationId);
@@ -4157,6 +4216,29 @@ async function hookOutboundInner(job: OutboundJob): Promise<void> {
     return rows[0] ?? null;
   });
   if (!row) return;
+
+  /*
+   * Ответ написан оператором в Битриксе: когда он ушёл, Битриксу
+   * ставится «доставлено». У номерных каналов сообщение в этот момент
+   * только передано службе сессий, поэтому отметка значит «принято к
+   * отправке», а неудавшееся остаётся без неё.
+   */
+  if (job.bitrix && (job.kind ?? 'message') === 'message' && row.status !== 'failed') {
+    await crmQueue
+      .add(
+        'sync',
+        {
+          tenantId: job.tenantId,
+          contactId: row.contact_id ?? '',
+          conversationId: row.conversation_id,
+          channelType: row.channel_type,
+          kind: 'ol_delivered',
+          delivered: { ...job.bitrix, messageId: job.messageId },
+        },
+        { jobId: jobKey('old', job.messageId) },
+      )
+      .catch(() => undefined);
+  }
 
   const about = {
     conversationId: row.conversation_id,

@@ -47,6 +47,7 @@ export * from './turbosms.js';
 export * from './novaposhta.js';
 export * from './rozetka.js';
 export * from './prom.js';
+export * from './bitrix-openlines.js';
 export * from './webhook.js';
 export * from './mail.js';
 export * from './paddle.js';

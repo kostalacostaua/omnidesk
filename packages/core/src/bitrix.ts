@@ -84,7 +84,11 @@ export function bitrixHost(raw: unknown): string {
 }
 
 export function bitrixEndpoint(host: string): string {
-  return `https://${bitrixHost(host)}/rest/`;
+  const safe = bitrixHost(host);
+  // Стенд: подменить портал можно только на свою машину.
+  const stand = (process.env['BITRIX_API_ROOT'] ?? '').trim().replace(/\/+$/, '');
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(stand)) return `${stand}/rest/`;
+  return `https://${safe}/rest/`;
 }
 
 /* ── Рукопожатие ───────────────────────────────────────────────── */

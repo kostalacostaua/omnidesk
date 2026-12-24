@@ -3938,6 +3938,8 @@ function loadThread(){
            заказе или товаре речь, и в какой чат уйдёт ответ. */
         : c.rozetka && c.rozetka.subject
         ? '<div class="cmt">' + esc(c.rozetka.subject) + '</div>'
+        : c.bitrix && c.bitrix.im
+        ? '<div class="cmt">' + L('з Бітрікс24') + '</div>'
         : '';
 
       // История и рилс. Пометка стоит над текстом: на что отвечает
@@ -11418,6 +11420,7 @@ function pageIntegrations(){
       '<button class="ghost mini" id="bxCheck">' + L('Перевірити') + '</button>' +
       (bx ? '<button class="ghost mini" data-crmdel="' + bx.id + L('">Відключити</button>') : '') +
       '</div></div>' +
+      (bxa.installed ? '<div id="bxOl" class="hint" style="margin-top:12px">' + L('Відкриті лінії: завантаження…') + '</div>' : '') +
       (bxa.installed ? '' :
         '<div class="hint">' +
         L('Це підключення вебхуком: воно заводить ліди, але вкладки в картці не дає. ') +
@@ -11860,6 +11863,76 @@ function whLogLoad(id){
  */
 var BX_T = null;
 
+/* ── Открытые линии Битрикса ──────────────────────────────────────
+   Блок внутри карточки подключения: выбрать линию и включить. Сам
+   коннектор регистрируется на сервере в момент включения, поэтому
+   отдельного шага «установить коннектор» у человека нет. */
+function olLoad(){
+  if (!el('bxOl')) return;
+  api('/settings/crm/bitrix/openlines').then(olPaint).catch(function(){
+    if (el('bxOl')) el('bxOl').textContent = L('Відкриті лінії: Бітрікс не відповів');
+  });
+}
+
+function olPaint(d){
+  var box = el('bxOl');
+  if (!box) return;
+  box.className = '';
+  var head = '<div class="int-n" style="margin-bottom:4px">' + L('Відкриті лінії') + '</div>';
+  var about = '<div class="hint" style="margin:0 0 10px">' +
+    L('Повідомлення клієнтів з усіх каналів Rozmovio зʼявляються чатами в месенджері Бітрікса, ') +
+    L('а відповідь оператора звідти йде клієнту в той самий канал.') + '</div>';
+
+  if (!d || !d.ready){ box.innerHTML = ''; return }
+  if (!d.scope){
+    box.innerHTML = head + about + '<div class="hint" style="margin:0">' +
+      L('Застосунку бракує права <b>Відкриті лінії (imopenlines)</b>. ') +
+      L('Додайте його в картці застосунку в Бітріксі, натисніть «Перевстановити» і поверніться сюди.') + '</div>';
+    return;
+  }
+
+  var lines = d.lines || [];
+  var cur = null;
+  lines.forEach(function(l){ if (d.on && l.id === d.line) cur = l });
+
+  var pick = lines.length
+    ? '<select id="olLine" style="width:auto;max-width:260px">' + lines.map(function(l){
+        return '<option value="' + l.id + '"' + (l.id === d.line ? ' selected' : '') + '>' +
+          esc(l.name || (L('Лінія ') + l.id)) + (l.active ? '' : L(' (вимкнена)')) + '</option>';
+      }).join('') + '</select>'
+    : '<span class="hint" style="margin:0">' + L('У Бітріксі ще немає відкритих ліній — створіть лінію в Контакт-центрі.') + '</span>';
+
+  box.innerHTML = head + about +
+    (d.on ? '<div class="int-s" style="margin-bottom:8px">' + L('Увімкнено: ') +
+      esc(cur ? (cur.name || (L('Лінія ') + cur.id)) : (L('Лінія ') + d.line)) + '</div>' : '') +
+    '<div class="acts" style="flex-wrap:wrap">' + pick +
+    (lines.length ? '<button id="olGo">' + (d.on ? L('Змінити лінію') : L('Увімкнути')) + '</button>' : '') +
+    (d.on ? '<button class="ghost" id="olOff">' + L('Вимкнути') + '</button>' : '') +
+    '</div>' +
+    '<div class="err" id="olErr">' + (d.error ? esc(d.error) : '') + '</div>' +
+    '<div class="hint" style="margin:8px 0 0">' +
+    L('Відповіді, написані в кабінеті Rozmovio, у чаті Бітрікса не показуються. ') +
+    L('Файли клієнта приходять позначкою без самого файлу.') + '</div>';
+
+  if (el('olGo')) el('olGo').onclick = function(){
+    el('olErr').textContent = '';
+    busy(el('olGo'), true);
+    api('/settings/crm/bitrix/openlines', { method:'POST', body:{ line: Number(el('olLine').value) } })
+      .then(function(){ toast(L('Відкриту лінію підключено')); olLoad() })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('olErr').textContent = p.detail || L('Не вдалося підключити лінію');
+        busy(el('olGo'), false);
+      });
+  };
+  if (el('olOff')) el('olOff').onclick = function(){
+    busy(el('olOff'), true);
+    api('/settings/crm/bitrix/openlines', { method:'DELETE' })
+      .then(function(){ toast(L('Відкриту лінію вимкнено')); olLoad() })
+      .catch(function(){ busy(el('olOff'), false) });
+  };
+}
+
 /** Ждём, пока приложение откроют в Битриксе: он скажет нам сам. */
 function bxWatch(){
   if (BX_T) clearTimeout(BX_T);
@@ -11997,6 +12070,7 @@ function wireCrm(){
     // Установка происходит не у нас: человек в этот момент в Битриксе,
     // и возвращаться сюда нажимать «готово» он не должен.
     if (el('bxWait')) bxWatch();
+    if (el('bxOl')) olLoad();
 
     if (el('pdcopy')) el('pdcopy').onclick = function(){ copyText(el('pdurl').textContent) };
 

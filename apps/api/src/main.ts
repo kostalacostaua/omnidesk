@@ -998,6 +998,7 @@ registerBitrix(app, {
   requireAuth: (req) => requireAuth(req as never),
   appUrl: (process.env['APP_URL'] ?? '').replace(/[/]+$/, '') || PUBLIC_URL,
   log: (level, msg, extra) => app.log.info(extra ?? {}, `${level}: ${msg}`),
+  outboundQueue,
 });
 
 registerBitrixOrders(app, {
