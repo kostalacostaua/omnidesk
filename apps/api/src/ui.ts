@@ -2170,6 +2170,8 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .crow{padding:0;gap:8px}
   .crow .vr,.chint{display:none}
   .cmode{display:flex;padding:4px;border-radius:999px;background:var(--line);flex:none}
+  .cbox.sms-on{box-shadow:inset 0 0 0 2px var(--accent)}
+  .smsn{font-size:12px;color:var(--t3);text-align:right;padding:2px 4px 6px}
   .cmode button{height:auto;padding:6px 12px;font-size:13px;font-weight:600;border-radius:999px;
     border:0;background:transparent;color:var(--t2);white-space:nowrap}
   .cmode button:hover{background:transparent;color:var(--t1)}
@@ -2960,6 +2962,11 @@ var replyTo = null;   // сообщение, на которое отвечае�
 var pendingFile = null; // выбранный, но ещё не отправленный файл
 var pendingUrl = null;  // ссылка на него для миниатюры; живёт ровно столько же
 var noteMode = false;   // поле пишет заметку для своих, а не ответ клиенту
+/* Поле пишет SMS: текст уйдёт на телефон клиента мимо канала диалога.
+   Отдельный режим, а не галочка у отправки: SMS платное, и отправить
+   его вместо обычного ответа по невнимательности не должно получаться. */
+var smsMode = false;
+var SMS = { ready:false, sender:'' };
 /* Начатый звонок: с какой секунды и по какому диалогу. Пока он здесь,
    над полем ответа стоит полоска с вопросом, чем кончилось. Время
    засекаем сами — набор идёт на устройстве оператора, и сколько он
@@ -3489,6 +3496,7 @@ function openConv(id, fromHistory){
   replyTo = null;
   dropPending();
   noteMode = false;
+  smsMode = false;
   el('app').classList.add('thread-open');
   // Открытый диалог — это шаг в истории браузера. Без него жест «назад»
   // на телефоне уводит с сайта целиком, хотя человек ждал возврата к
@@ -3971,6 +3979,26 @@ function loadThread(){
           (c.text ? esc(c.text) : '') + '</div>';
       }
 
+      /* SMS — сообщение клиенту, поэтому пузырь и наша сторона. Но
+         ушло оно мимо канала диалога, и это видно сразу: пометка с
+         номером сверху, а в подписи — кто отправил и что с доставкой.
+         Ни «відповісти», ни реакции: отвечать на SMS клиенту нечем. */
+      if (m.kind === 'sms') {
+        var sm = c.sms || {};
+        var smsBad = m.status === 'failed';
+        var smsSt = smsBad
+          ? ((m.failure && m.failure.message) || L('не доставлено'))
+          : statusLabel(m.status);
+        return day + '<div class="mwrap out" data-mid="' + m.id + '">' +
+          '<div class="m out sms' + (smsBad ? ' failed' : '') + '">' +
+          '<div class="cmt">SMS' + (sm.to ? ' · +' + esc(sm.to) : '') +
+            (sm.parts > 1 ? ' · ' + esc(sm.parts) + L(' частини') : '') + '</div>' +
+          esc(c.text || '') + '</div>' +
+          '<div class="meta">' + esc(clockTime(m.sent_at)) +
+            (m.author_name ? ' · ' + esc(m.author_name) : '') + ' · ' + esc(smsSt) + '</div>' +
+          '</div>';
+      }
+
       if (m.kind === 'note') {
         return day + '<div class="note" data-mid="' + m.id + '"><div class="nh">' +
           icon('pen') + L('<span>Нотатка для команди</span><span>· </span>') +
@@ -4223,7 +4251,8 @@ function renderComposer(force){
   var cmt = isComments(c && c.channel_type);
   var mode = (w.open ? 'open' : 'blocked') + ':' + current + ':' + QR.length +
     ':' + (replyTo ? replyTo.id : '') + ':' + (pendingFile ? (pendingFile.name || '') : '') +
-    ':' + (cmt ? 'c' : '') + ':' + (noteMode ? 'n' : '') + ':' + (AI.ready ? 'a' : '');
+    ':' + (cmt ? 'c' : '') + ':' + (noteMode ? 'n' : '') + ':' + (AI.ready ? 'a' : '') +
+    ':' + (smsMode ? 's' : '') + (SMS.ready ? 'S' : '') + (c && c.phone_e164 ? 'p' : '');
   if (!force && box.dataset.mode === mode) return;
 
   // Набранный текст переживает перерисовку — его теряют только вместе
@@ -4232,7 +4261,10 @@ function renderComposer(force){
     ? el('txt').value : '';
   box.dataset.mode = mode;
 
-  if (!w.open){
+  /* Режим SMS окну ответа не подчиняется: SMS идёт мимо канала, и
+     закрытое окно WhatsApp — как раз тот случай, ради которого его
+     включают. */
+  if (!w.open && !smsMode){
     // Не прячем поле молча — объясняем, почему нельзя. Иначе оператор
     // решит, что сломался интерфейс, и пойдёт писать в поддержку.
     // Не прячем поле молча — объясняем, почему нельзя. Причина у каналов
@@ -4243,6 +4275,7 @@ function renderComposer(force){
        шаблонов был написан и никем не вызывался. */
     if (c && (c.channel_type === 'whatsapp' || c.channel_type === 'whatsapp_cloud')){
       waTemplates(box, c);
+      smsOffer(box, c);
       return;
     }
     box.innerHTML = L('<div class="blocked"><b>Вікно відповіді закрито.</b> ') +
@@ -4251,6 +4284,9 @@ function renderComposer(force){
       (c.channel_type === 'viber_business'
         ? L('Viber закриває сесію через добу: відповісти можна буде, коли клієнт напише знову.</div>')
         : L('Доступні тільки схвалені шаблони.</div>'));
+    // Viber закрыл сессию на сутки — SMS остаётся единственным, чем
+    // можно дотянуться до клиента прямо сейчас.
+    smsOffer(box, c);
     return;
   }
 
@@ -4267,7 +4303,14 @@ function renderComposer(force){
      лишний вопрос. Вернётся вместе с VoIP. */
   var callBar = '';
 
-  box.innerHTML = '<div class="cbox' + (noteMode ? ' note-on' : '') + '">' +
+  /* Заметка и SMS — простой текст: ни файла, ни шаблона, ни черновика
+     ШІ. Смайлы в SMS убраны намеренно: один значок переводит всё
+     сообщение в другую кодировку, и в одно SMS влезает 70 знаков
+     вместо 160. */
+  var plain = noteMode || smsMode;
+  var smsTo = c && c.phone_e164 ? c.phone_e164 : '';
+
+  box.innerHTML = '<div class="cbox' + (noteMode ? ' note-on' : '') + (smsMode ? ' sms-on' : '') + '">' +
     callBar +
     (replyTo
       ? L('<div class="replybar"><div class="t"><b>Відповідь ') +
@@ -4298,36 +4341,54 @@ function renderComposer(force){
        отвечает «не настроено», — это обещание, которого интерфейс не
        держит. В режиме заметки ряда нет вовсе: ни шаблон, ни ШИ в
        заметке для своих не нужны. */
-    (!noteMode && (AI.ready || quick)
+    (!plain && (AI.ready || quick)
       ? '<div class="cchips">' +
         (AI.ready ? L('<button class="cchip ai" id="ai">') + icon('spark') +
           '<span>' + L('Чернетка ШІ') + '</span></button>' : '') + quick + '</div>'
       : '') +
     '<input type="file" id="file" style="display:none">' +
-    (noteMode
+    (smsMode
+      ? '<textarea id="txt" rows="1" placeholder="' + L('SMS на ') + esc(smsTo) +
+        L('. Платне, відповісти на нього клієнт не зможе') + '"></textarea>' +
+        /* Счётчик стоит отдельной строкой, а не в ряду кнопок: на
+           телефоне в ряду ему нет места, а цена отправки — то, что
+           человек должен видеть на любом экране. */
+        '<div class="smsn" id="smsCount"></div>'
+      : noteMode
       ? L('<textarea id="txt" rows="1" placeholder="Нотатка для команди. Клієнт її не побачить"></textarea>')
       : cmt
       ? L('<textarea id="txt" rows="1" placeholder="Відповідь під постом — її побачать усі"></textarea>')
       : L('<textarea id="txt" rows="1" placeholder="Напишіть відповідь… / — шаблони"></textarea>')) +
     '<div class="crow">' +
-    (cmt || noteMode ? '' : L('<button class="icob" id="clip" title="Прикріпити файл">') + icon('clip') + '</button>') +
-    (noteMode ? '' : L('<button class="icob" id="emo" title="Смайли">') + icon('smile') + '</button>') +
-    (noteMode ? '' : L('<button class="icob" id="tpl" title="Шаблони відповідей">') + icon('bolt') + '</button>') +
-    (noteMode ? '' : '<span class="vr"></span>') +
+    (cmt || plain ? '' : L('<button class="icob" id="clip" title="Прикріпити файл">') + icon('clip') + '</button>') +
+    (plain ? '' : L('<button class="icob" id="emo" title="Смайли">') + icon('smile') + '</button>') +
+    (plain ? '' : L('<button class="icob" id="tpl" title="Шаблони відповідей">') + icon('bolt') + '</button>') +
+    (plain ? '' : '<span class="vr"></span>') +
     /* Заметка для команды. Своя ручка на сервере и своя кнопка здесь:
        одно поле с переключателем «кому» — это ровно та ошибка, после
        которой «клієнт бреше» уезжает клиенту. */
     '<div class="cmode" role="group">' +
-      '<button id="modeReply"' + (noteMode ? '' : ' class="on"') + '>' + L('Відповідь') + '</button>' +
+      '<button id="modeReply"' + (plain ? '' : ' class="on"') + '>' + L('Відповідь') + '</button>' +
       '<button id="noteBtn"' + (noteMode ? ' class="on"' : '') + ' title="' +
         L('Нотатка для команди. Клієнт її не побачить') + '">' + L('Нотатка') + '</button>' +
+      /* Кнопка есть, только когда SMS подключены: пустая кнопка,
+         которая на нажатие отвечает «не налаштовано», — обещание,
+         которого интерфейс не держит. Без телефона в карточке она
+         остаётся, но говорит, чего не хватает. */
+      (SMS.ready
+        ? '<button id="smsBtn"' + (smsMode ? ' class="on"' : '') + ' title="' +
+          (smsTo ? L('SMS на телефон клієнта через TurboSMS')
+                 : L('У картці клієнта немає телефону — додайте його, щоб надіслати SMS')) +
+          '">SMS</button>'
+        : '') +
     '</div>' +
     '<span class="grow"></span>' +
-    (narrow() ? '' : (noteMode
+    (smsMode || narrow() ? '' : (noteMode
       ? L('<span class="chint">Enter — зберегти</span>')
       : L('<span class="chint">Enter — надіслати</span>'))) +
     '<button class="csend" id="send">' +
-      (noteMode ? L('<span>Зберегти</span>') : L('<span>Надіслати</span>') + icon('arrow')) +
+      (smsMode ? L('<span>Надіслати SMS</span>') + icon('arrow')
+        : noteMode ? L('<span>Зберегти</span>') : L('<span>Надіслати</span>') + icon('arrow')) +
     '</button>' +
     '</div><div class="err" id="sendErr" style="padding:0 16px 10px"></div></div>';
 
@@ -4401,8 +4462,24 @@ function renderComposer(force){
   if (el('emo')) el('emo').onclick = toggleEmoji;
   if (el('tpl')) el('tpl').onclick = toggleTemplates;
   if (el('ai')) el('ai').onclick = aiDraft;
-  el('noteBtn').onclick = function(){ if (!noteMode){ noteMode = true; renderComposer(true) } };
-  el('modeReply').onclick = function(){ if (noteMode){ noteMode = false; renderComposer(true) } };
+  el('noteBtn').onclick = function(){
+    if (!noteMode){ noteMode = true; smsMode = false; renderComposer(true) }
+  };
+  el('modeReply').onclick = function(){
+    if (noteMode || smsMode){ noteMode = false; smsMode = false; renderComposer(true) }
+  };
+  if (el('smsBtn')) el('smsBtn').onclick = function(){
+    if (smsMode) return;
+    if (!smsTo){
+      el('sendErr').textContent = L('У картці клієнта немає телефону — додайте його, щоб надіслати SMS');
+      return;
+    }
+    smsMode = true; noteMode = false; renderComposer(true);
+  };
+  if (smsMode){
+    smsCount();
+    ta.addEventListener('input', smsCount);
+  }
   Array.prototype.forEach.call(box.querySelectorAll('[data-qr]'), function(b){
     b.onclick = function(){
       var q = QR.filter(function(x){ return x.id === b.dataset.qr })[0];
@@ -5490,6 +5567,96 @@ function waCallPanel(id){
  * не разговор, и следующее, что человек напишет, почти всегда адресовано
  * клиенту.
  */
+/* Знаки основного набора GSM: текст целиком из них идёт по 160 в одном
+   SMS. Любой другой знак — кириллица в первую очередь — оставляет 70.
+   Тот же счёт ведёт сервер; здесь он нужен, чтобы человек видел цену
+   до отправки, а не после. */
+var GSM_SET = '@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&()*+,-./0123456789:;<=>?' +
+  '¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà' +
+  String.fromCharCode(10, 13, 39);
+var GSM_WIDE = '^{}[~]|€' + String.fromCharCode(92);
+
+function smsMeasure(text){
+  var uni = false, n = 0, i, ch;
+  for (i = 0; i < text.length; i++){
+    ch = text.charAt(i);
+    if (GSM_SET.indexOf(ch) >= 0) n += 1;
+    else if (GSM_WIDE.indexOf(ch) >= 0) n += 2;
+    else { uni = true; break }
+  }
+  if (uni){
+    n = text.length;
+    return { chars:n, parts: n ? (n <= 70 ? 1 : Math.ceil(n / 67)) : 0, limit:661 };
+  }
+  return { chars:n, parts: n ? (n <= 160 ? 1 : Math.ceil(n / 153)) : 0, limit:1521 };
+}
+
+function smsCount(){
+  var box = el('smsCount'), ta = el('txt');
+  if (!box || !ta) return;
+  var m = smsMeasure(ta.value.trim());
+  box.textContent = m.chars + ' / ' + m.limit + ' · ' + m.parts + ' SMS';
+  box.style.color = m.chars > m.limit ? 'var(--bad)' : '';
+}
+
+/**
+ * SMS клиенту.
+ *
+ * Своя ручка на сервере: в очередь канала текст не попадает и уйти в
+ * WhatsApp вместо SMS не может. После отправки режим выключается сам,
+ * как у заметки: SMS — отступление от разговора, и следующее сообщение
+ * почти всегда снова в мессенджер.
+ */
+function sendSms(text){
+  if (!text || !current) return;
+  var m = smsMeasure(text);
+  if (m.chars > m.limit){
+    el('sendErr').textContent = L('Текст задовгий для SMS');
+    return;
+  }
+  busy(el('send'), true);
+  el('sendErr').textContent = '';
+  api('/conversations/' + current + '/sms', { method:'POST', body:{ text: text } })
+    .then(function(){
+      smsMode = false;
+      el('txt').value = '';
+      renderComposer(true);
+      lastThread = null;
+      loadThread();
+      toast(L('SMS надіслано'));
+    })
+    .catch(function(e){
+      var p = e.payload || {};
+      el('sendErr').textContent =
+        p.error === 'no_phone' ? L('У картці клієнта немає телефону — додайте його, щоб надіслати SMS') :
+        p.error === 'not_connected' ? L('TurboSMS не підключено — це робиться в інтеграціях') :
+        p.error === 'text_too_long' ? L('Текст задовгий для SMS') :
+        p.error === 'too_many' ? L('Забагато SMS за хвилину — зачекайте трохи') :
+        p.detail || L('Не вдалося надіслати SMS');
+      busy(el('send'), false);
+      // Отказ TurboSMS уже лежит в ленте отметкой — показываем её.
+      if (p.error === 'sms_failed'){ lastThread = null; loadThread() }
+    });
+}
+
+/**
+ * «Надіслати SMS» под закрытым окном WhatsApp.
+ *
+ * Окно закрыто — свободный текст в WhatsApp не уйдёт, остаются
+ * шаблоны. SMS идёт мимо канала и окна не знает, поэтому предложить
+ * его надо именно здесь, а не только в поле, которого сейчас нет.
+ */
+function smsOffer(box, c){
+  if (!SMS.ready || !c || !c.phone_e164) return;
+  var b = document.createElement('button');
+  b.className = 'ghost';
+  b.id = 'smsOffer';
+  b.style.margin = '0 16px 12px';
+  b.textContent = L('Надіслати SMS');
+  b.onclick = function(){ smsMode = true; noteMode = false; renderComposer(true) };
+  box.appendChild(b);
+}
+
 function saveNote(text){
   if (!text || !current) return;
   busy(el('send'), true);
@@ -5978,6 +6145,7 @@ function readAsBase64(file){
 function send(){
   var ta = el('txt'), text = ta.value.trim();
   if (noteMode) return saveNote(text);
+  if (smsMode) return sendSms(text);
   if (!text && !pendingFile) return;
   busy(el('send'), true);
   el('sendErr').textContent = '';
@@ -10558,14 +10726,111 @@ function zohoZone(){
   try { return localStorage.getItem('rz.zohoZone') || '' } catch (e) { return '' }
 }
 
+/**
+ * SMS через TurboSMS.
+ *
+ * Токен клиента: баланс и имя отправителя у него свои. Обратно токен
+ * не показывается — только хвост. Имя отправителя вписывается руками,
+ * а кнопка проверки показывает, какие имена заведены в TurboSMS и
+ * одобрены ли: до одобрения оператор связи подставит общее.
+ */
+function smsSection(sm){
+  return L('<div class="pg-sec"><h3>SMS</h3><div class="card">') +
+    '<div class="t" style="display:flex;align-items:center;gap:8px">TurboSMS' +
+    (sm.connected ? L('<span class="pill good">підключено</span>')
+                  : L('<span class="pill">не підключено</span>')) + '</div>' +
+    '<div class="s" style="color:var(--t2);line-height:1.7;margin-top:6px">' +
+    L('SMS клієнту прямо з діалогу — коли месенджер мовчить або вікно WhatsApp закрите. ') +
+    L('Рахунок ваш: ви платите TurboSMS напряму. Відповісти на SMS клієнт сюди не зможе.</div>') +
+
+    L('<div class="row2" style="margin-top:10px"><label class="lbl">Токен</label>') +
+    '<input id="smsToken" type="password" autocomplete="new-password" placeholder="' +
+      (sm.keyHint ? L('записаний ') + esc(sm.keyHint) + L(' — залиште порожнім, щоб не змінювати')
+                  : L('Токен HTTP API')) + '"></div>' +
+    L('<div class="hint">У кабінеті TurboSMS: Налаштування API → увімкніть HTTP API і скопіюйте токен.</div>') +
+
+    L('<div class="row2" style="margin-top:9px"><label class="lbl">Відправник</label>') +
+    '<input id="smsSender" maxlength="25" placeholder="MyShop" value="' + esc(sm.sender || '') + '"></div>' +
+    L('<div class="hint">Імʼя, яке клієнт побачить замість номера. Воно має бути додане й активоване ') +
+    L('в кабінеті TurboSMS — інакше TurboSMS відхилить SMS або підставить загальне імʼя.</div>') +
+
+    '<div class="acts" style="margin-top:10px">' +
+    L('<button id="smsSave">Зберегти</button>') +
+    (sm.connected ? L('<button class="ghost" id="smsCheck">Перевірити звʼязок</button>') +
+                    L('<button class="ghost" id="smsOff">Відключити</button>') : '') +
+    '</div>' +
+    '<div class="err" id="smsErr">' + esc(sm.lastError || '') + '</div>' +
+    '<div class="ok" id="smsOk"></div>' +
+    '</div></div>';
+}
+
+function smsLoad(){
+  return api('/settings/sms').then(function(d){
+    SMS.ready = Boolean(d && d.connected);
+    SMS.sender = (d && d.sender) || '';
+    if (current) renderComposer(true);
+    return d;
+  }).catch(function(){ return null });
+}
+
+function wireSms(sm){
+  el('smsSave').onclick = function(){
+    el('smsErr').textContent = ''; el('smsOk').textContent = '';
+    busy(el('smsSave'), true);
+    api('/settings/sms', { method:'PUT', body:{
+      token: el('smsToken').value, sender: el('smsSender').value
+    }}).then(function(){ toast(L('TurboSMS збережено')); smsLoad(); pageIntegrations() })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('smsErr').textContent =
+          p.error === 'token_required' ? L('Введіть токен HTTP API з кабінету TurboSMS') :
+          p.error === 'bad_sender' ? L('Імʼя відправника: від 2 до 25 латинських літер, цифр або знаків . _ & -') :
+          p.detail || L('Не вдалося зберегти');
+        busy(el('smsSave'), false);
+      });
+  };
+
+  if (el('smsCheck')) el('smsCheck').onclick = function(){
+    el('smsErr').textContent = ''; el('smsOk').textContent = '';
+    busy(el('smsCheck'), true);
+    api('/settings/sms/check', { method:'POST' })
+      .then(function(r){
+        var names = (r.senders || []).map(function(x){ return x.name + ' (' + smsSenderState(x.status) + ')' });
+        var mine = (r.senders || []).filter(function(x){ return x.name === r.sender })[0];
+        el('smsOk').textContent = L('Звʼязок є. Баланс: ') + r.balance +
+          (names.length ? L('. Відправники в TurboSMS: ') + names.join(', ') : '');
+        if ((r.senders || []).length && !mine)
+          el('smsErr').textContent = L('Імені «') + r.sender + L('» немає серед відправників TurboSMS — SMS з ним може не піти.');
+      })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('smsErr').textContent = p.detail || L('TurboSMS не відповів');
+      })
+      .then(function(){ busy(el('smsCheck'), false) });
+  };
+
+  if (el('smsOff')) armDelete([el('smsOff')], function(){
+    return api('/settings/sms', { method:'DELETE' }).then(function(){ smsLoad(); pageIntegrations() });
+  });
+}
+
+/** Состояние имени отправителя в TurboSMS — словами. */
+function smsSenderState(st){
+  return { moderate:L('на модерації'), operator:L('чекає операторів'), national:L('активне'),
+           international:L('активне, міжнародний тариф'), revision:L('повернуто на доопрацювання'),
+           rejected:L('відхилено') }[st] || st;
+}
+
 function pageIntegrations(){
   Promise.all([
     api('/settings/zoho'),
     api('/settings/ai').catch(function(){ return null }),
     api('/settings/crm').catch(function(){ return null }),
     api('/settings/crm/bitrix').catch(function(){ return null }),
-    api('/settings/webhooks').catch(function(){ return null })
+    api('/settings/webhooks').catch(function(){ return null }),
+    api('/settings/sms').catch(function(){ return null })
   ]).then(function(res){
+    var sm = res[5] || {};
     var d = res[0], ai = res[1] || {}, crm = (res[2] && res[2].connections) || [];
     var wh = res[4] || { webhooks:[], events:[] };
     var cset = (res[2] && res[2].settings) || {};
@@ -10897,6 +11162,7 @@ function pageIntegrations(){
       '<div class="acts"><button class="ghost" id="whNew">' + L('Додати вебхук') + '</button></div>' +
       '</div></div>' +
 
+      smsSection(sm) +
       aiSection(ai) +
       '</div>';
 
@@ -10931,6 +11197,7 @@ function pageIntegrations(){
     };
 
     wireAi(ai);
+    wireSms(sm);
   }).catch(sErr);
 }
 
@@ -15861,6 +16128,7 @@ function start(){
     AI.ready = Boolean(d && d.connected && d.mode !== 'off');
     if (AI.ready && current) renderComposer(true);
   }).catch(function(){});
+  smsLoad();
 
   refresh();
   /*

@@ -71,6 +71,7 @@ import { registerZoho } from './zoho.js';
 import { registerWidget, ZOHO_FRAME_ANCESTORS } from './widget.js';
 import { registerDocs } from './openapi.js';
 import { registerAi } from './ai.js';
+import { registerSms } from './sms.js';
 import { registerNotify } from './notify.js';
 import { registerWebchat } from './webchat.js';
 import { registerSupport } from './support.js';
@@ -868,6 +869,8 @@ registerWidget(app, {
 
 registerAi(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
 
+const sms = registerSms(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
+
 const notify = registerNotify(app, {
   pool,
   connection: redis,
@@ -1641,6 +1644,15 @@ app.get<{ Params: { id: string } }>('/conversations/:id/messages', async (req, r
         return found[0] ?? null;
       })
     : null;
+
+  /* SMS с неизвестной судьбой в открытой ленте — повод спросить
+     TurboSMS. Ответа не ждём: новый статус придёт со следующим опросом. */
+  if (rows.some((r) => {
+    const m = r as { kind?: string; status?: string };
+    return m.kind === 'sms' && (m.status === 'sent' || m.status === 'pending');
+  })) {
+    sms.refresh(auth.tenantId, req.params.id);
+  }
 
   return post ? { messages: rows, post } : { messages: rows };
 });

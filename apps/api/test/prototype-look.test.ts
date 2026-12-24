@@ -50,8 +50,20 @@ describe('переписка', () => {
   it('заметка включается переключателем, а не кнопкой-перевёртышем', () => {
     // Перевёртыш по второму нажатию возвращал режим ответа, и текст,
     // набранный как заметка, уходил клиенту.
-    expect(script).toContain("el('noteBtn').onclick = function(){ if (!noteMode){ noteMode = true; renderComposer(true) } };");
-    expect(script).toContain("el('modeReply').onclick = function(){ if (noteMode){ noteMode = false; renderComposer(true) } };");
+    // С появлением SMS режимов стало три, правило то же: кнопка режима
+    // его только включает, а выключает только «Відповідь».
+    expect(script).toContain("if (!noteMode){ noteMode = true; smsMode = false; renderComposer(true) }");
+    expect(script).toContain("if (noteMode || smsMode){ noteMode = false; smsMode = false; renderComposer(true) }");
+  });
+
+  it('режим SMS тоже включается, а не переворачивается', () => {
+    // Второе нажатие на «SMS» не должно вернуть режим ответа: текст,
+    // набранный как SMS, ушёл бы в мессенджер, и наоборот.
+    const at = script.indexOf("if (el('smsBtn')) el('smsBtn').onclick = function(){");
+    expect(at).toBeGreaterThan(0);
+    const body = script.slice(at, at + 420);
+    expect(body).toContain('if (smsMode) return;');
+    expect(body).toContain('smsMode = true; noteMode = false; renderComposer(true);');
   });
 });
 

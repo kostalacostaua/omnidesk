@@ -79,7 +79,9 @@ const UNANSWERED =
          (SELECT max(o.sent_at) FROM messages o
            WHERE o.conversation_id = c.id
              AND ((o.kind = 'message' AND o.direction = 'out')
-               OR (o.kind = 'call' AND o.content->>'result' = 'answered'))),
+               OR (o.kind = 'call' AND o.content->>'result' = 'answered')
+               -- SMS клиенту — тоже ответ, если оно ушло.
+               OR (o.kind = 'sms' AND o.status <> 'failed'))),
          '-infinity'::timestamptz))`;
 
 export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
