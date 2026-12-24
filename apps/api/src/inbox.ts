@@ -608,7 +608,7 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
 
       const { rows: contact } = await db.query(
         `SELECT id, display_name, phone_e164, email, avatar_url, attributes,
-                crm_module, crm_record_id, created_at
+                crm_kind, crm_module, crm_record_id, created_at
            FROM contacts WHERE id = $1`,
         [contactId],
       );
@@ -647,7 +647,13 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
        * Карточка в Битриксе. Адрес портала лежит в подключении: у
        * коробки он свой, и собрать его из имени компании нельзя.
        */
-      let crmUrl = zohoRecordUrl(inst[0]?.api_domain, c?.crm_module, c?.crm_record_id);
+      // Чья карточка, решает запись о клиенте, а не то, какая CRM
+      // подключена: при подключённой Zoho номер карточки Битрикса иначе
+      // превращался бы в ссылку на чужую запись в Zoho.
+      let crmUrl =
+        c?.crm_kind === 'bitrix24' || c?.crm_kind === 'pipedrive'
+          ? null
+          : zohoRecordUrl(inst[0]?.api_domain, c?.crm_module, c?.crm_record_id);
       if (!crmUrl && c?.crm_kind === 'bitrix24' && c?.crm_record_id) {
         const { rows: bx } = await db.query<{ title: string }>(
           `SELECT title FROM crm_connections WHERE kind = 'bitrix24' LIMIT 1`,
