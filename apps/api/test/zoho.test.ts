@@ -81,3 +81,34 @@ describe('зона из адреса сервера аккаунтов', () => {
     expect(zoneOf('https://accounts.zohocloud.ca')).toBe('ca');
   });
 });
+
+/**
+ * Выбор дата-центра перед входом.
+ *
+ * Общий вход через zoho.com спрашивает согласие от той учётной записи,
+ * что уже открыта в зоне .com. У человека с организацией в Европе и
+ * чужой сессией в .com подключалась не та организация — и выбрать зону
+ * на экране Zoho ему было нечем.
+ */
+describe('дата-центр Zoho по выбору', () => {
+  it('известная зона даёт свой сервер входа', async () => {
+    const { accountsForZone } = await import('../src/zoho.js');
+    expect(accountsForZone('eu')).toBe('https://accounts.zoho.eu');
+    expect(accountsForZone('EU')).toBe('https://accounts.zoho.eu');
+    expect(accountsForZone('ca')).toBe('https://accounts.zohocloud.ca');
+    expect(accountsForZone('uk')).toBe('https://accounts.zoho.uk');
+  });
+
+  it('пустая и выдуманная зона — общий вход, а не чужой адрес', async () => {
+    const { accountsForZone } = await import('../src/zoho.js');
+    expect(accountsForZone(undefined)).toBeNull();
+    expect(accountsForZone('')).toBeNull();
+    expect(accountsForZone('evil.example')).toBeNull();
+    expect(accountsForZone('__proto__')).toBeNull();
+  });
+
+  it('код без accounts-server обменивается там, где начинали вход', () => {
+    expect(safeAccountsServer(undefined, 'https://accounts.zoho.eu')).toBe('https://accounts.zoho.eu');
+    expect(safeAccountsServer('https://accounts.zoho.uk')).toBe('https://accounts.zoho.uk');
+  });
+});

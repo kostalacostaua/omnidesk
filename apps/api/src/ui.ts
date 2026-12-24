@@ -10539,6 +10539,25 @@ function whLog(rows){
     }).join('') + '</tbody></table>';
 }
 
+/* Дата-центры Zoho для выбора перед входом. Пустое значение — общий
+   вход через zoho.com: Zoho сама находит зону, если в .com человек
+   не вошёл под другой учётной записью. */
+var ZOHO_ZONES = [
+  ['', L('Дата-центр: автоматично')],
+  ['eu', L('Європа — zoho.eu')],
+  ['com', L('США — zoho.com')],
+  ['in', L('Індія — zoho.in')],
+  ['au', L('Австралія — zoho.com.au')],
+  ['uk', L('Велика Британія — zoho.uk')],
+  ['ca', L('Канада — zohocloud.ca')],
+  ['jp', L('Японія — zoho.jp')],
+  ['sa', L('Саудівська Аравія — zoho.sa')],
+  ['cn', L('Китай — zoho.com.cn')]
+];
+function zohoZone(){
+  try { return localStorage.getItem('rz.zohoZone') || '' } catch (e) { return '' }
+}
+
 function pageIntegrations(){
   Promise.all([
     api('/settings/zoho'),
@@ -10584,7 +10603,19 @@ function pageIntegrations(){
       body: zohoBody,
       acts: d.configured
         ? '<button id="zGo">' + (list.length ? L('Підключити ще організацію') : L('Увійти через Zoho')) +
-          '</button><span class="err" id="zErr"></span><span class="ok" id="zOk"></span>'
+          '</button>' +
+          /* Зона выбирается до перехода: на своём экране Zoho выбрать её
+             не даёт и спрашивает согласие от той учётной записи, что
+             открыта в зоне .com, — даже если нужная организация в Европе. */
+          '<select id="zZone" title="' + L('Дата-центр Zoho') + '" style="width:auto;max-width:210px">' +
+          ZOHO_ZONES.map(function(z){
+            return '<option value="' + z[0] + '"' + (z[0] === zohoZone() ? ' selected' : '') + '>' +
+              esc(z[1]) + '</option>';
+          }).join('') + '</select>' +
+          '<span class="err" id="zErr"></span><span class="ok" id="zOk"></span>' +
+          '<div class="hint" style="flex-basis:100%;margin:0">' +
+          L('Якщо Zoho відкриває не ту організацію — оберіть свій дата-центр. ') +
+          L('Він видно в адресі вашої CRM: crm.zoho.eu — це Європа.') + '</div>'
         : ''
     });
 
@@ -11068,9 +11099,14 @@ function wireCrm(){
     if (S.zohoNote){ say('zOk', S.zohoNote); S.zohoNote = null }
     if (S.zohoError){ say('zErr', S.zohoError); S.zohoError = null }
 
+    if (el('zZone')) el('zZone').onchange = function(){
+      try { localStorage.setItem('rz.zohoZone', this.value) } catch (e) {}
+    };
+
     if (el('zGo')) el('zGo').onclick = function(){
       busy(el('zGo'), true);
-      api('/settings/zoho/start')
+      var zone = el('zZone') ? el('zZone').value : '';
+      api('/settings/zoho/start' + (zone ? '?zone=' + encodeURIComponent(zone) : ''))
         .then(function(r){ if (!leave(r.url)) busy(el('zGo'), false) })
         .catch(function(){
           busy(el('zGo'), false);

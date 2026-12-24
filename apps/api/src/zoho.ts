@@ -103,7 +103,38 @@ const ZONES: Record<string, string> = {
   'accounts.zoho.com.cn': 'https://www.zohoapis.com.cn',
   'accounts.zohocloud.ca': 'https://www.zohoapis.ca',
   'accounts.zoho.sa': 'https://www.zohoapis.sa',
+  'accounts.zoho.uk': 'https://www.zohoapis.uk',
 };
+
+/**
+ * Дата-центр, который человек выбрал сам.
+ *
+ * Вход через accounts.zoho.com находит организацию в другой зоне,
+ * только если в зоне .com человек не вошёл. У того, кто работает с
+ * несколькими Zoho, там почти всегда открыта другая учётная запись —
+ * и согласие молча спрашивается от её имени, а нужная организация в
+ * Европе остаётся неподключённой. Zoho выбрать зону на своём экране
+ * не даёт, поэтому выбор стоит у нас, до перехода.
+ */
+const ZONE_HOSTS: Record<string, string> = {
+  com: 'accounts.zoho.com',
+  eu: 'accounts.zoho.eu',
+  in: 'accounts.zoho.in',
+  au: 'accounts.zoho.com.au',
+  jp: 'accounts.zoho.jp',
+  ca: 'accounts.zohocloud.ca',
+  sa: 'accounts.zoho.sa',
+  uk: 'accounts.zoho.uk',
+  cn: 'accounts.zoho.com.cn',
+};
+
+/** Сервер входа для выбранной зоны; неизвестная или пустая — «как раньше». */
+export function accountsForZone(zone: string | undefined): string | null {
+  const key = (zone ?? '').toLowerCase();
+  // Только свои ключи: «__proto__» из адреса не должен стать зоной.
+  if (!key || !Object.prototype.hasOwnProperty.call(ZONE_HOSTS, key)) return null;
+  return `https://${ZONE_HOSTS[key]}`;
+}
 
 const ALLOWED_HOSTS = Object.keys(ZONES);
 
@@ -213,7 +244,7 @@ export function registerZoho(app: FastifyInstance, opts: ZohoDeps): void {
     return `${body}.${sig}`;
   }
 
-  function readState(state: string): { t: string; u: string; exp: number } | null {
+  function readState(state: string): { t: string; u: string; exp: number; a?: string } | null {
     const [body, sig] = state.split('.');
     if (!body || !sig) return null;
     const expect = createHmac('sha256', opts.stateSecret).update(body).digest('base64url');
@@ -223,6 +254,7 @@ export function registerZoho(app: FastifyInstance, opts: ZohoDeps): void {
         t: string;
         u: string;
         exp: number;
+        a?: string;
       };
       return p.exp > Date.now() ? p : null;
     } catch {
@@ -264,15 +296,23 @@ export function registerZoho(app: FastifyInstance, opts: ZohoDeps): void {
   });
 
   // ── Начало подключения ────────────────────────────────────────────
-  app.get('/settings/zoho/start', async (req, reply) => {
+  app.get<{ Querystring: { zone?: string } }>('/settings/zoho/start', async (req, reply) => {
     const auth = requireAuth(req);
     if (!auth) return reply.code(401).send({ error: 'unauthorized' });
     if (!opts.clientId || !opts.clientSecret) {
       return reply.code(503).send({ error: 'zoho_unavailable' });
     }
 
-    const state = signState({ t: auth.tenantId, u: auth.userId, exp: Date.now() + 15 * 60_000 });
-    const u = new URL(`${AUTH_ACCOUNTS}/oauth/v2/auth`);
+    // Зона по выбору человека; без выбора — общий вход, как раньше.
+    const started = accountsForZone(req.query.zone) ?? AUTH_ACCOUNTS;
+
+    /* Где начали, записано в подписанном state: если Zoho вернёт код
+       без accounts-server, обменивать его надо там же, где спрашивали
+       согласие, а не на сервере по умолчанию. */
+    const state = signState({
+      t: auth.tenantId, u: auth.userId, exp: Date.now() + 15 * 60_000, a: started,
+    });
+    const u = new URL(`${started}/oauth/v2/auth`);
     u.searchParams.set('client_id', opts.clientId);
     u.searchParams.set('response_type', 'code');
     u.searchParams.set('redirect_uri', redirectUri);
@@ -302,7 +342,10 @@ export function registerZoho(app: FastifyInstance, opts: ZohoDeps): void {
     if (!st) return back('zoho-error=state');
     if (req.query.error || !req.query.code) return back('zoho-error=cancelled');
 
-    const accounts = safeAccountsServer(req.query['accounts-server']);
+    const accounts = safeAccountsServer(
+      req.query['accounts-server'],
+      safeAccountsServer(st.a) ?? AUTH_ACCOUNTS,
+    );
     if (!accounts) {
       app.log.warn({ server: req.query['accounts-server'] }, 'Неизвестный сервер Zoho в callback');
       return back('zoho-error=server');
