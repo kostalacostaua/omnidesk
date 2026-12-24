@@ -1204,6 +1204,40 @@ function isSiteHost(req: { headers: Record<string, unknown> }): boolean {
   return SITE_HOSTS.includes(host);
 }
 
+/**
+ * У витрины один адрес — с www.
+ *
+ * Адрес без www и адрес с www отдают одну и ту же страницу, и для
+ * поиска это две страницы с одинаковым текстом. Всё, что пришло на
+ * другое имя витрины, уходит на основное вместе с путём: /en остаётся
+ * /en, а не превращается в главную.
+ *
+ * Только чтение: вебхук оплаты и отправка формы приходят POST-ом, и
+ * перенаправление потеряло бы их тело.
+ */
+const SITE_MAIN_HOST = SITE_ORIGIN.replace('https://', '');
+app.addHook('onRequest', async (req, reply) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return;
+  const host = String(req.headers['host'] ?? '').toLowerCase().split(':')[0] ?? '';
+  if (host !== SITE_MAIN_HOST && SITE_HOSTS.includes(host) && SITE_HOSTS.includes(SITE_MAIN_HOST)) {
+    return reply.code(301).redirect(SITE_ORIGIN + req.url);
+  }
+});
+
+/**
+ * Кабинет открывается только на своём домене.
+ *
+ * Тот же сервер отвечает и за витрину, поэтому www…/app показывал
+ * кабинет под чужим адресом: без сохранённого входа и вторым адресом
+ * одной страницы для поиска. Теперь оттуда уводит на домен кабинета.
+ */
+const APP_ORIGIN = (process.env['APP_URL'] ?? '').replace(/[/]+$/, '');
+function appElsewhere(req: { headers: Record<string, unknown> }): boolean {
+  if (!/^https:[/][/][a-z0-9.-]+$/i.test(APP_ORIGIN)) return false;
+  const host = String(req.headers['host'] ?? '').toLowerCase().split(':')[0] ?? '';
+  return isSiteHost(req) && APP_ORIGIN.toLowerCase() !== 'https://' + host;
+}
+
 app.get('/', async (req, reply) => {
   if (isSiteHost(req as never)) {
     return reply
@@ -1213,7 +1247,13 @@ app.get('/', async (req, reply) => {
   }
   return sendUi(req, reply);
 });
-app.get('/app', sendUi);
+app.get('/app', async (req, reply) => {
+  if (appElsewhere(req as never)) {
+    const q = req.url.indexOf('?');
+    return reply.code(301).redirect(APP_ORIGIN + '/app' + (q >= 0 ? req.url.slice(q) : ''));
+  }
+  return sendUi(req, reply);
+});
 
 /**
  * Кабинет целиком внутри Zoho CRM — веб-вкладка в верхнем меню.
@@ -1255,7 +1295,9 @@ app.get('/en', async (req, reply) => {
 /**
  * robots.txt и карта сайта.
  *
- * На витрине — открыто и со ссылкой на карту. На домене кабинета —
+ * На витрине — открыто и со ссылкой на карту. Запрета на /app там
+ * больше нет: этот адрес теперь уводит на домен кабинета, и роботу
+ * нужно дойти до него, чтобы это увидеть. На домене кабинета —
  * закрыто целиком: там за формой входа нет ни одной страницы, которую
  * имело бы смысл показать в поиске, а вот попасть туда роботом и
  * намолотить запросов к базе — вполне.
@@ -1263,7 +1305,7 @@ app.get('/en', async (req, reply) => {
 app.get('/robots.txt', async (req, reply) => {
   const site = isSiteHost(req as never);
   const body = site
-    ? ['User-agent: *', 'Allow: /', 'Disallow: /app', '', `Sitemap: ${SITE_ORIGIN}/sitemap.xml`, ''].join('\n')
+    ? ['User-agent: *', 'Allow: /', '', `Sitemap: ${SITE_ORIGIN}/sitemap.xml`, ''].join('\n')
     : ['User-agent: *', 'Disallow: /', ''].join('\n');
   return reply
     .type('text/plain; charset=utf-8')

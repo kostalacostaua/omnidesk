@@ -91,8 +91,8 @@ describe('страница без скриптов', () => {
     const en = landingPage('', 'en');
     expect(uk.match(/<title>/g)).toHaveLength(1);
     expect(en.match(/<title>/g)).toHaveLength(1);
-    expect(uk).toContain('<title>Rozmovio — всі переписки з клієнтами в одному вікні</title>');
-    expect(en).toContain('<title>Rozmovio — every customer chat in one window</title>');
+    expect(uk).toContain('<title>Rozmovio — усі месенджери бізнесу в одному вікні</title>');
+    expect(en).toContain('<title>Rozmovio — all business messengers in one window</title>');
   });
 
   // Неизвестный язык — это опечатка в маршруте, а не повод отдать

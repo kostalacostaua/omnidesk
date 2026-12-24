@@ -51,7 +51,7 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "top.7": "Перемкнути тему: світла або темна",
     "top.8": "Увійти",
     "top.9": "Спробувати",
-    "top.10": "Усі канали. Одна черга.",
+    "top.10": "Усі месенджери бізнесу в одному вікні",
     "top.11": "Instagram, WhatsApp, Telegram, Viber, Messenger, Rozetka, Prom.ua і чат на сайті сходяться в одну спільну чергу. Видно, хто з команди взяв розмову і хто з клієнтів чекає надто довго.",
     "top.12": "Спробувати 14 днів безкоштовно",
     "top.13": "Подивитися кабінет",
@@ -300,7 +300,7 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "top.7": "Switch theme: light or dark",
     "top.8": "Sign in",
     "top.9": "Try it",
-    "top.10": "Every channel. One queue.",
+    "top.10": "All business messengers in one window",
     "top.11": "Instagram, WhatsApp, Telegram, Viber, Messenger, Rozetka, Prom.ua and the chat on your website flow into one shared queue. You see who on the team took a conversation and which customer has been waiting too long.",
     "top.12": "Try 14 days free",
     "top.13": "See the workspace",
@@ -1547,18 +1547,18 @@ const VIEWPORT = '<meta name="viewport" content="width=device-width, initial-sca
 
 const META: Record<string, { title: string; desc: string; ogTitle: string; ogDesc: string }> = {
   uk: {
-    title: 'Rozmovio — всі переписки з клієнтами в одному вікні',
+    title: 'Rozmovio — усі месенджери бізнесу в одному вікні',
     desc:
-      'Telegram, Instagram Direct, Messenger, WhatsApp і чат на сайті в одній скриньці. ' +
-      'Працює у браузері та вбудовується у Zoho CRM, Pipedrive чи Бітрікс24.',
+      'Telegram, Viber, WhatsApp, Instagram і чати Rozetka та Prom.ua в одному вікні. ' +
+      'Дзвінки WhatsApp і Telegram у браузері, інтеграція з Zoho CRM, Pipedrive, Бітрікс24.',
     ogTitle: 'Rozmovio — одна скринька для всіх переписок з клієнтами',
     ogDesc: 'Месенджери і чат на сайті в одному вікні. У браузері або всередині вашої CRM. 14 днів безкоштовно.',
   },
   en: {
-    title: 'Rozmovio — every customer chat in one window',
+    title: 'Rozmovio — all business messengers in one window',
     desc:
-      'Telegram, Instagram Direct, Messenger, WhatsApp and website chat in one shared inbox. ' +
-      'Works in the browser and embeds into Zoho CRM, Pipedrive or Bitrix24.',
+      'Telegram, Viber, WhatsApp, Instagram and Rozetka and Prom.ua chats in one shared inbox. ' +
+      'WhatsApp and Telegram calls in the browser; works with Zoho CRM, Pipedrive and Bitrix24.',
     ogTitle: 'Rozmovio — one inbox for every customer conversation',
     ogDesc: 'Messengers and website chat in one window. In the browser or inside your CRM. 14 days free.',
   },
