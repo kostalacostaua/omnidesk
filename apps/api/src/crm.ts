@@ -1558,10 +1558,21 @@ export function registerCrm(app: FastifyInstance, deps: CrmDeps): void {
      * нельзя будет подключить ни в другой компании, ни здесь заново:
      * он так и останется числиться занятым за той записью, которой
      * больше нет.
+     *
+     * Ключ установки при этом остаётся: он стоит в адресе обработчика,
+     * вписанном в приложение в Битриксе. Со сменой ключа это приложение
+     * после повторного подключения стучалось бы в адрес, которого уже
+     * нет, и человеку пришлось бы переписывать оба пути заново.
      */
     if (gone.kind === 'bitrix24') {
       await withSystem(pool, 'портал Битрикса', async (db) => {
-        await db.query(`DELETE FROM bitrix_portals WHERE tenant_id = $1`, [a.tenantId]);
+        await db.query(
+          `UPDATE bitrix_portals
+              SET member_id = NULL, domain = '', linked_at = NULL, app_token_hash = NULL,
+                  ol_on = false, ol_line = NULL, ol_error = NULL
+            WHERE tenant_id = $1`,
+          [a.tenantId],
+        );
       });
     }
 

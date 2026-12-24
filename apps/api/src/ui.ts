@@ -2111,6 +2111,8 @@ export const INBOX_HTML = `<!DOCTYPE html>
   [data-ch^="viber"],.chico[class*="viber"]{--c:#7C5CFF}
   [data-ch="email"],.chico.email{--c:#F29D38}
   [data-ch="webchat"],.chico.webchat{--c:#14B8A6}
+  [data-ch="rozetka"],.chico.rozetka{--c:#00A046}
+  [data-ch="prom"],.chico.prom{--c:#7B04DF}
   .chico[class]{background:var(--c,#6A6D66);border-radius:50%}
 
   /* Аватар клиента: кружок цвета сети, белые буквы, значок сети в углу
@@ -9641,6 +9643,12 @@ var ICON_SVG = {
   email: '<rect x="2.6" y="4.6" width="18.8" height="14.8" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.9"/>' +
     '<path d="M4.2 8 12 13.1 19.8 8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
   webchat: '<path d="M4.6 3.4h14.8c1.4 0 2.6 1.2 2.6 2.6v8.4c0 1.4-1.2 2.6-2.6 2.6H10l-5 3.6V17h-.4C3.2 17 2 15.8 2 14.4V6c0-1.4 1.2-2.6 2.6-2.6z"/>',
+  /* Маркетплейсы: не знаки самих площадок, а свои — сумка и ценник.
+     Отличает их цвет: зелёный у Rozetka, фиолетовый у Prom. */
+  rozetka: '<path d="M6.3 8.3h11.4l1 10.9c.1 1-.7 1.8-1.6 1.8H6.9c-.9 0-1.700-.8-1.600-1.800l1-10.900z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+    '<path d="M8.900 10.600V7.200a3.100 3.100 0 0 1 6.200 0v3.400" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>',
+  prom: '<path d="M3.600 12.200V5.300c0-.9.8-1.700 1.700-1.700h6.900c.5 0 .9.2 1.200.5l6.600 6.600c.7.7.7 1.700 0 2.400l-6.900 6.900c-.7.7-1.700.7-2.400 0l-6.600-6.600c-.3-.3-.5-.7-.5-1.200z" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linejoin="round"/>' +
+    '<circle cx="8.400" cy="8.400" r="1.550"/>',
   custom: '<path d="M9.2 6.6 3.8 12l5.4 5.4M14.8 6.6 20.2 12l-5.4 5.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
 };
 
@@ -9653,6 +9661,7 @@ var ICON_OF = { telegram_bot:'telegram', telegram_user:'telegram', telegram_busi
   instagram:'instagram', instagram_comments:'instagram',
   messenger:'messenger', messenger_comments:'messenger',
   viber_business:'viber', viber_user:'viber',
+  rozetka:'rozetka', prom:'prom',
   email:'email', webchat:'webchat', custom:'custom' };
 
 /*
@@ -11417,11 +11426,11 @@ function pageIntegrations(){
         : bxa.installed ? L('вкладка Rozmovio стоїть у картках клієнтів, лідів і угод')
         : L('ліди йдуть сюди, вкладки в картці немає')) + '</div>' +
       '</div><div class="int-rb">' +
-      '<button class="ghost mini" id="bxCheck">' + L('Перевірити') + '</button>' +
+      (bxa.installed || bxa.webhook ? '<button class="ghost mini" id="bxCheck">' + L('Перевірити') + '</button>' : '') +
       (bx ? '<button class="ghost mini" data-crmdel="' + bx.id + L('">Відключити</button>') : '') +
       '</div></div>' +
       (bxa.installed ? '<div id="bxOl" class="hint" style="margin-top:12px">' + L('Відкриті лінії: завантаження…') + '</div>' : '') +
-      (bxa.installed ? '' :
+      (bxa.installed || !bxa.webhook ? '' :
         '<div class="hint">' +
         L('Це підключення вебхуком: воно заводить ліди, але вкладки в картці не дає. ') +
         L('Щоб зʼявилася вкладка, заведіть локальний застосунок нижче.') + '</div>');
@@ -11433,7 +11442,8 @@ function pageIntegrations(){
       ' <code id="bxHnd">' + esc(bxa.handler || '') + '</code> ' +
       '<button class="ghost mini" id="bxCopy">' + L('Скопіювати') + '</button></li>' +
       L('<li>Права: <b>') + esc(bxa.scopes || 'crm, placement, user') +
-      L('</b>. Галочку «Використовувати лише API» не ставте: без інтерфейсу вкладка в картці не зʼявиться.</li>') +
+      L('</b>. Для чатів у відкритих лініях додайте ще <b>imopenlines</b>. ') +
+      L('Галочку «Використовувати лише API» не ставте: без інтерфейсу вкладка в картці не зʼявиться.</li>') +
       L('<li>Збережіть застосунок і скопіюйте звідти <b>код застосунку</b> і <b>ключ застосунку</b> сюди.</li>') +
       '</ol>' +
       '<div class="row2" style="margin-top:9px">' +
@@ -11575,7 +11585,9 @@ function pageIntegrations(){
         bitrix +
         /* Заказ стоит под подключением: это умение этой связки, и
            настраивают его, глядя на то, какая воронка подключена. */
-        (bxa.installed || bx
+        /* Пока приложение не открыто в Битриксе, спрашивать у него
+           воронки нечем: вместо красного отказа блока просто нет. */
+        (bxa.installed || bxa.webhook
           ? L('<div class="pg-sec"><h3>Замовлення з розмови</h3><div class="card">') +
             '<div id="bosBox"></div></div></div>'
           : '') +
@@ -11642,6 +11654,13 @@ function pageIntegrations(){
       pageHead(L('Інтеграції'), L('Rozmovio живе поряд з вашою CRM: листування видно в картці ') +
         L('клієнта, а нові звернення перетворюються на ліди.')) +
 
+      /* Страница длинная, а Новая почта и SMS — не CRM: без переходов
+         их ищут среди плиток и не находят. */
+      '<div class="acts" style="margin:0 0 6px;flex-wrap:wrap">' +
+      [['secNp', L('Нова пошта')], ['secSms', 'SMS'], ['secWh', L('Вебхуки')]].map(function(j){
+        return '<button class="ghost mini" data-jump="' + j[0] + '">' + esc(j[1]) + ' ↓</button>';
+      }).join('') + '</div>' +
+
       '<div class="pg-sec"><h3>CRM</h3><div class="tiles">' +
       crmTile({ kind:'zoho', icon:'zoho', mark:'Z', title:'Zoho CRM',
         sub:L('Листування в картці клієнта'), st:stz }) +
@@ -11671,8 +11690,14 @@ function pageIntegrations(){
       L('Немає співробітника з такою поштою — нічого не змінюємо і нікого не заводимо.</div>') +
       '<div class="err" id="crmSetErr"></div></div></div>' +
 
+      /* Доставка и SMS стоят выше вебхуков: их подключает владелец
+         магазина, а вебхуки — разработчик, и до них он дойдёт сам. */
+      '<div id="secNp">' + npSection(np) + '</div>' +
+      '<div id="secSms">' + smsSection(sm) + '</div>' +
+
       /* Вебхуки. Не CRM и не плитка: подключений может быть несколько,
          у каждого свой адрес и свой список событий. */
+      '<div id="secWh">' +
       L('<div class="pg-sec"><h3>Вебхуки</h3><div class="card">') +
       L('<div class="int-s" style="white-space:normal">Події Rozmovio — нове повідомлення, ') +
       L('зміна статусу, оформлене замовлення — приходять POST-запитом на вашу адресу. ') +
@@ -11681,10 +11706,8 @@ function pageIntegrations(){
         ? '<div style="margin-top:10px">' + wh.webhooks.map(whRow).join('') + '</div>'
         : '') +
       '<div class="acts"><button class="ghost" id="whNew">' + L('Додати вебхук') + '</button></div>' +
-      '</div></div>' +
+      '</div></div></div>' +
 
-      npSection(np) +
-      smsSection(sm) +
       aiSection(ai) +
       '</div>';
 
@@ -11720,6 +11743,12 @@ function pageIntegrations(){
 
     wireAi(ai);
     wireSms(sm);
+    Array.prototype.forEach.call(pageBox().querySelectorAll('[data-jump]'), function(b){
+      b.onclick = function(){
+        var t = el(b.dataset.jump);
+        if (t) t.scrollIntoView({ behavior:'smooth', block:'start' });
+      };
+    });
     wireNpSettings(np);
   }).catch(sErr);
 }
