@@ -134,6 +134,9 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "market.1": "Чати покупців маркетплейсу: питання про замовлення й товари приходять у скриньку, відповідь іде покупцеві в Rozetka.",
     "market.2": "Чат із покупцями Prom.ua. Видно, про яке замовлення чи товар пишуть; імʼя й телефон покупця — у картці.",
     "market.3": "нове",
+    "more.1": "Докладніше:",
+    "more.2": "месенджери в Zoho CRM",
+    "more.3": "чати Rozetka і Prom.ua в одному вікні",
     "integr.1": "Працює разом із тим, чим ви вже користуєтесь",
     "integr.2": "CRM, доставка і SMS підключаються до тієї самої розмови. Оператор не перемикає вкладки, щоб завести ліда, перевірити посилку чи написати клієнту, який мовчить у месенджері.",
     "integr.3": "CRM поруч із розмовою",
@@ -383,6 +386,9 @@ export const LAND_T: Record<string, Record<string, string>> = {
     "market.1": "Marketplace buyer chats: questions about orders and products arrive in the inbox, and your reply goes to the buyer on Rozetka.",
     "market.2": "Chat with Prom.ua buyers. You see which order or product they are writing about; the buyer's name and phone are in the card.",
     "market.3": "new",
+    "more.1": "Read more:",
+    "more.2": "messengers in Zoho CRM",
+    "more.3": "Rozetka and Prom.ua chats in one window",
     "integr.1": "Works with what you already use",
     "integr.2": "CRM, delivery and SMS plug into the same conversation. An operator does not switch tabs to create a lead, check a parcel or text a customer who has gone quiet in the messenger.",
     "integr.3": "CRM next to the conversation",
@@ -913,6 +919,8 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
 .st.on:before{background:var(--a);box-shadow:0 0 0 4px color-mix(in srgb,var(--a) 22%,transparent)}
 .note{margin:14px 0 0;padding:18px 20px;font-size:15px;color:var(--ink2);border-radius:24px}
 .note b{color:var(--ink)}
+.more{margin:26px 0 0;color:var(--ink2);font-size:15px;line-height:1.6}
+.more a{color:var(--ink);font-weight:600;text-underline-offset:3px}
 .qa{padding:22px}
 .qa h3{margin:0 0 8px;font-family:var(--display);font-weight:500;font-size:17px;letter-spacing:-.03em}
 .qa p{margin:0;color:var(--ink2);font-size:15px;line-height:1.5}
@@ -1084,6 +1092,7 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
     <div class="tile qa"><h3 data-t="integr.11"></h3><p data-t="integr.12"></p></div>
     <div class="tile qa"><h3 data-t="integr.13"></h3><p data-t="integr.14"></p></div>
   </div>
+  <p class="more"><bdi data-t="more.1"></bdi> <a href="/zoho-crm" data-t="more.2"></a> · <a href="/rozetka-prom" data-t="more.3"></a></p>
 </section>
 
 <section class="sec wrap" id="trust">
@@ -1632,6 +1641,11 @@ export function landingPage(
         задан или задан мусором, остаётся относительная ссылка. */
   if (/^https:[/][/][a-z0-9.-]+(:[0-9]+)?$/i.test(appUrl)) {
     html = html.replace('href="/app"', 'href="' + appUrl + '/app"');
+  }
+
+  /* Страницы под запросы у английской версии живут под /en. */
+  if (lang === 'en') {
+    html = html.replace('href="/zoho-crm"', 'href="/en/zoho-crm"').replace('href="/rozetka-prom"', 'href="/en/rozetka-prom"');
   }
 
   // 1. Текст узлов.

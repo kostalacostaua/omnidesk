@@ -68,6 +68,7 @@ import { payHost, registerPay } from './pay.js';
 import { mailRenewed } from './mail-notice.js';
 
 import { registerLanding, landingPage } from './landing.js';
+import { TOPIC_SLUGS, topicPage, topicPath } from './landing-topics.js';
 import { registerZoho } from './zoho.js';
 import { registerWidget, ZOHO_FRAME_ANCESTORS } from './widget.js';
 import { registerDocs } from './openapi.js';
@@ -1302,6 +1303,24 @@ app.get('/en', async (req, reply) => {
  * имело бы смысл показать в поиске, а вот попасть туда роботом и
  * намолотить запросов к базе — вполне.
  */
+/**
+ * Страницы под отдельные запросы: у каждой темы свой адрес на двух
+ * языках. Собираются один раз при старте, как и главная. На домене
+ * кабинета этих адресов нет.
+ */
+for (const slug of TOPIC_SLUGS) {
+  for (const lang of ['uk', 'en'] as const) {
+    const page = topicPage(slug, lang, process.env['WEBCHAT_SITE_KEY'] ?? '', SITE_ORIGIN, SITE_APP_URL);
+    app.get(topicPath(slug, lang), async (req, reply) => {
+      if (!isSiteHost(req as never)) return reply.code(404).send({ error: 'not_found' });
+      return reply
+        .type('text/html; charset=utf-8')
+        .header('cache-control', 'public, max-age=300')
+        .send(page);
+    });
+  }
+}
+
 app.get('/robots.txt', async (req, reply) => {
   const site = isSiteHost(req as never);
   const body = site
@@ -1326,7 +1345,15 @@ app.get('/sitemap.xml', async (req, reply) => {
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" ' +
     'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' +
-    page(uk, uk, en) + '\n' + page(en, uk, en) + '\n</urlset>\n';
+    [
+      page(uk, uk, en),
+      page(en, uk, en),
+      ...TOPIC_SLUGS.flatMap((slug) => {
+        const u = SITE_ORIGIN + topicPath(slug, 'uk');
+        const e = SITE_ORIGIN + topicPath(slug, 'en');
+        return [page(u, u, e), page(e, u, e)];
+      }),
+    ].join('\n') + '\n</urlset>\n';
   return reply
     .type('application/xml; charset=utf-8')
     .header('cache-control', 'public, max-age=3600')
