@@ -13,6 +13,24 @@ export const STT_DEFAULT = {
   model: 'whisper-large-v3-turbo',
 };
 
+/**
+ * Готовые сервисы. Адрес и модель подставляются за человека: он
+ * выбирает название, а не вспоминает, как пишется адрес API.
+ * «custom» — любой другой сервис с тем же языком запросов.
+ */
+export const STT_PRESETS: Record<string, { baseUrl: string; model: string }> = {
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-transcribe' },
+};
+
+/** Какой из готовых сервисов стоит за адресом. */
+export function sttProvider(baseUrl: string): 'groq' | 'openai' | 'custom' {
+  const host = /^https?:\/\/([^/:]+)/i.exec(baseUrl)?.[1]?.toLowerCase() ?? '';
+  if (host === 'api.groq.com') return 'groq';
+  if (host === 'api.openai.com') return 'openai';
+  return 'custom';
+}
+
 export class SttError extends Error {
   constructor(
     /** bad_key, limit, too_large, unsupported, network, bad_response, refused. */
@@ -104,9 +122,14 @@ export async function sttTranscribe(
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(file.bytes)], { type: file.mime.split(';')[0] }), name);
   form.append('model', cfg.model);
-  form.append('response_format', 'json');
-  form.append('temperature', '0');
-  if (cfg.language) form.append('language', cfg.language);
+  /*
+   * Больше ничего обязательного: ответ по умолчанию у всех таких
+   * сервисов — JSON с полем text, а лишний параметр новая модель может
+   * и не принять. Подсказку языка шлём только тем, кто её точно знает:
+   * у gpt-transcribe она называется иначе, и без неё он определяет язык
+   * сам.
+   */
+  if (cfg.language && !/^gpt-transcribe/i.test(cfg.model)) form.append('language', cfg.language);
 
   const doFetch = o.fetchImpl ?? fetch;
   let res: Response;

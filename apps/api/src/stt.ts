@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import {
   STT_DEFAULT,
   STT_MAX_BYTES,
+  STT_PRESETS,
+  sttProvider,
   SttError,
   decryptJson,
   encryptJson,
@@ -81,21 +83,55 @@ export function registerStt(app: FastifyInstance, deps: SttDeps) {
     if (!row) {
       // Режим здесь — то, что предложит форма: человек, вписавший ключ,
       // ждёт, что расшифровка заработает, а не окажется выключенной.
-      return { connected: false, mode: 'auto', baseUrl: STT_DEFAULT.baseUrl, model: STT_DEFAULT.model, language: '', keyHint: '' };
+      return {
+        connected: false, mode: 'auto', baseUrl: STT_DEFAULT.baseUrl, model: STT_DEFAULT.model,
+        language: '', keyHint: '', provider: 'groq', presets: STT_PRESETS,
+      };
     }
     return {
       connected: true, mode: row.mode, baseUrl: row.base_url, model: row.model,
       language: row.language, keyHint: row.api_key_hint,
+      provider: sttProvider(row.base_url), presets: STT_PRESETS,
     };
   });
 
-  app.put<{ Body: { baseUrl?: string; model?: string; apiKey?: string; mode?: string; language?: string } }>(
+  app.put<{
+    Body: { baseUrl?: string; model?: string; apiKey?: string; mode?: string; language?: string; fromAi?: boolean };
+  }>(
     '/settings/stt',
     async (req, reply) => {
       const a = requireAuth(req);
       if (!a) return reply.code(401).send(auth401);
 
       const b = req.body ?? {};
+
+      /*
+       * «Взять ключ из настроек ИИ». У кого чат-модель уже подключена
+       * ключом OpenAI или Groq, тому второй раз вставлять тот же ключ
+       * незачем: адрес берётся оттуда же, а модель — та, что умеет звук.
+       */
+      if (b.fromAi === true) {
+        const ai = await withTenant(pool, a.tenantId, async (db) => {
+          const { rows } = await db.query<{ provider: string; base_url: string; api_key_enc: Buffer | null }>(
+            `SELECT provider, base_url, api_key_enc FROM ai_settings LIMIT 1`,
+          );
+          return rows[0] ?? null;
+        });
+        if (!ai?.api_key_enc) {
+          return reply.code(400).send({ error: 'no_ai_key', detail: 'У налаштуваннях ШІ ключа немає.' });
+        }
+        const kind = sttProvider(ai.base_url);
+        if (ai.provider !== 'openai' || kind === 'custom') {
+          return reply.code(400).send({
+            error: 'ai_not_compatible',
+            detail: 'Ключ із налаштувань ШІ підходить, лише коли там OpenAI або Groq. Вставте ключ сервісу розшифровки окремо.',
+          });
+        }
+        b.apiKey = decryptJson<{ key: string }>(masterKey, a.tenantId, ai.api_key_enc).key;
+        b.baseUrl = STT_PRESETS[kind]!.baseUrl;
+        b.model = STT_PRESETS[kind]!.model;
+      }
+
       const baseUrl = (b.baseUrl ?? '').trim().replace(/\/+$/, '') || STT_DEFAULT.baseUrl;
       if (!/^https:\/\/[^\s/]+\S*$/i.test(baseUrl) || baseUrl.length > 300) {
         return reply.code(400).send({ error: 'bad_url', detail: 'Адреса має починатися з https://' });

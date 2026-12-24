@@ -11419,8 +11419,13 @@ function zohoZone(){
  */
 /* Расшифровка голосовых. Ключ свой у каждой компании, как у ИИ:
    голос клиентов уходит в тот сервис, который выбрал владелец. */
-function sttSection(st){
+function sttSection(st, ai){
   st = st || {};
+  var prov = st.provider || 'groq';
+  var provs = [['groq', L('Groq — є безкоштовний тариф')], ['openai', 'OpenAI (GPT)'], ['custom', L('Інший сервіс, сумісний з OpenAI')]];
+  // Ключ ИИ годится, только когда чат-модель подключена к OpenAI или Groq.
+  var aiHost = ai && ai.connected && ai.provider === 'openai' ? String(ai.baseUrl || '') : '';
+  var aiFits = /^https:[/][/]api[.](openai|groq)[.]com[/]/.test(aiHost + '/');
   var modes = [['auto', L('Розшифровувати вхідні автоматично')], ['manual', L('Лише за кнопкою під голосовим')], ['off', L('Вимкнено')]];
   var langs = [['', L('Мову визначає сервіс')], ['uk', 'Українська'], ['ru', 'Русский'], ['en', 'English'], ['pl', 'Polski']];
   return L('<div class="pg-sec"><h3>Голосові повідомлення</h3><div class="card">') +
@@ -11430,12 +11435,14 @@ function sttSection(st){
     '<div class="s" style="color:var(--t2);line-height:1.7;margin-top:6px">' +
     L('Під голосовим клієнта зʼявляється його текст: розмову можна прочитати, не слухаючи. ') +
     L('Розшифровує зовнішній сервіс за вашим ключем — записи йдуть туди, куди вирішите ви.</div>') +
-    '<div class="hint">' +
-    L('Безкоштовний варіант — Groq: зареєструйтесь на console.groq.com, створіть ключ у розділі API Keys і вставте його сюди. ') +
-    L('У безкоштовного тарифу є добовий ліміт; адресу й модель нижче міняти не треба. Підійде й будь-який сервіс, сумісний з OpenAI.</div>') +
+    L('<div class="fld" style="margin-top:10px"><label>Сервіс</label>') +
+    '<select id="sttProv">' + provs.map(function(x){
+      return '<option value="' + x[0] + '"' + (prov === x[0] ? ' selected' : '') + '>' + esc(x[1]) + '</option>';
+    }).join('') + '</select></div>' +
+    '<div class="hint" id="sttHint">' + sttHint(prov) + '</div>' +
     L('<div class="fld" style="margin-top:10px"><label>Ключ API</label>') +
     '<input id="sttKey" type="password" autocomplete="new-password" placeholder="' +
-      (st.keyHint ? L('збережено, закінчується на …') + esc(st.keyHint) : 'gsk_…') + '"></div>' +
+      (st.keyHint ? L('збережено, закінчується на …') + esc(st.keyHint) : L('ключ із кабінету сервісу')) + '"></div>' +
     L('<div class="fld"><label>Адреса сервісу</label>') +
     '<input id="sttUrl" value="' + esc(st.baseUrl || '') + '" placeholder="https://api.groq.com/openai/v1"></div>' +
     L('<div class="fld"><label>Модель</label>') +
@@ -11448,11 +11455,43 @@ function sttSection(st){
       return '<option value="' + l[0] + '"' + ((st.language || '') === l[0] ? ' selected' : '') + '>' + esc(l[1]) + '</option>';
     }).join('') + '</select>' +
     '<button id="sttSave">' + L('Зберегти') + '</button>' +
+    (aiFits ? '<button class="ghost" id="sttAi">' + L('Взяти ключ із налаштувань ШІ') + '</button>' : '') +
     (st.connected ? '<button class="ghost" id="sttDel">' + L('Відключити') + '</button>' : '') +
     '</div><div class="err" id="sttErr"></div></div></div>';
 }
 
+/** Что сказать про выбранный сервис: где взять ключ и сколько это стоит. */
+function sttHint(prov){
+  return prov === 'openai'
+    ? L('Ключ: platform.openai.com → API keys. Розшифровка платна — OpenAI рахує за хвилину запису.')
+    : prov === 'custom'
+    ? L('Підійде будь-який сервіс, що приймає запити так само, як OpenAI: вкажіть його адресу, модель і ключ.')
+    : L('Безкоштовно: зареєструйтесь на console.groq.com, створіть ключ у розділі API Keys і вставте його сюди. У безкоштовного тарифу є добовий ліміт.');
+}
+
+var STT_PRE = { groq:{ baseUrl:'https://api.groq.com/openai/v1', model:'whisper-large-v3-turbo' },
+  openai:{ baseUrl:'https://api.openai.com/v1', model:'gpt-transcribe' } };
+
 function wireStt(){
+  /* Смена сервиса подставляет его адрес и модель. У «іншого» поля
+     очищаются: чужой адрес в них был бы подсказкой не туда. */
+  if (el('sttProv')) el('sttProv').onchange = function(){
+    var p = STT_PRE[this.value];
+    el('sttUrl').value = p ? p.baseUrl : '';
+    el('sttModel').value = p ? p.model : '';
+    el('sttHint').textContent = sttHint(this.value);
+  };
+  if (el('sttAi')) el('sttAi').onclick = function(){
+    el('sttErr').textContent = '';
+    busy(el('sttAi'), true);
+    api('/settings/stt', { method:'PUT', body:{ fromAi: true, mode: el('sttMode').value, language: el('sttLang').value } })
+      .then(function(){ toast(L('Розшифровку збережено')); sttLoad(); pageIntegrations() })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('sttErr').textContent = p.detail || L('Не вдалося зберегти');
+        busy(el('sttAi'), false);
+      });
+  };
   if (el('sttSave')) el('sttSave').onclick = function(){
     el('sttErr').textContent = '';
     busy(el('sttSave'), true);
@@ -11918,7 +11957,7 @@ function pageIntegrations(){
          магазина, а вебхуки — разработчик, и до них он дойдёт сам. */
       '<div id="secNp">' + npSection(np) + '</div>' +
       '<div id="secSms">' + smsSection(sm) + '</div>' +
-      '<div id="secStt">' + sttSection(stt) + '</div>' +
+      '<div id="secStt">' + sttSection(stt, ai) + '</div>' +
 
       /* Вебхуки. Не CRM и не плитка: подключений может быть несколько,
          у каждого свой адрес и свой список событий. */

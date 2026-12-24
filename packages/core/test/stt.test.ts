@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STT_DEFAULT, SttError, sttCheck, sttFileName, sttRoot, sttTranscribe } from '../src/stt.js';
+import { STT_DEFAULT, STT_PRESETS, SttError, sttCheck, sttFileName, sttProvider, sttRoot, sttTranscribe } from '../src/stt.js';
 
 /**
  * Расшифровка голосовых: что уходит сервису и как читаются его отказы.
@@ -34,10 +34,27 @@ describe('запрос', () => {
     expect(f.get('language')).toBeNull();
   });
 
-  it('язык передаётся, только когда его выбрали', async () => {
+  it('язык передаётся, только когда его выбрали и модель его знает', async () => {
     const { calls, o } = fake(() => ({ body: '{"text":"ok"}' }));
     await sttTranscribe({ ...cfg, language: 'uk' }, ogg, o);
     expect(calls[0]!.form!.get('language')).toBe('uk');
+    // У gpt-transcribe подсказка языка называется иначе — её не шлём вовсе.
+    await sttTranscribe({ ...cfg, model: 'gpt-transcribe', language: 'uk' }, ogg, o);
+    expect(calls[1]!.form!.get('language')).toBeNull();
+  });
+
+  it('в запросе только файл и модель: лишнего новая модель может не принять', async () => {
+    const { calls, o } = fake(() => ({ body: '{"text":"ok","languages":["uk"]}' }));
+    expect(await sttTranscribe({ ...cfg, model: 'gpt-transcribe' }, ogg, o)).toBe('ok');
+    expect([...calls[0]!.form!.keys()].sort()).toEqual(['file', 'model']);
+  });
+
+  it('готовые сервисы узнаются по адресу', () => {
+    expect(sttProvider('https://api.groq.com/openai/v1')).toBe('groq');
+    expect(sttProvider('https://api.openai.com/v1')).toBe('openai');
+    expect(sttProvider('https://api.openai.com.evil.example/v1')).toBe('custom');
+    expect(sttProvider('https://stt.my-company.ua/v1')).toBe('custom');
+    expect(STT_PRESETS['openai']).toEqual({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-transcribe' });
   });
 
   it('имя файла — по типу, а если типа нет, по расширению', () => {
