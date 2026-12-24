@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { LANDING_HTML, landingPage, widgetTag } from '../src/landing.js';
+import { LANDING_HTML, landingPage, leadSpam, widgetTag } from '../src/landing.js';
 
 /**
  * На промо-странице стоит наш собственный чат. Ключ сайта приходит из
@@ -238,3 +238,29 @@ describe('промо по прототипу', () => {
   });
 });
 
+
+describe('заявки от роботов', () => {
+  it('скрытое поле заполняет только робот', () => {
+    expect(leadSpam({ email: 'olena@firma.ua', website: 'http://x' })).toBe('trap');
+    expect(leadSpam({ email: 'olena@firma.ua', website: '  ' })).toBeNull();
+    expect(leadSpam({ email: 'olena@firma.ua' })).toBeNull();
+  });
+
+  it('почтовая служба, с которой шли пустышки, помечается, остальные — нет', () => {
+    expect(leadSpam({ email: 'Woeuwrricbhq@Mail.RU' })).toBe('domain');
+    expect(leadSpam({ email: 'x@bk.ru' })).toBe('domain');
+    expect(leadSpam({ email: 'x@gmail.com' })).toBeNull();
+    expect(leadSpam({ email: 'x@ukr.net' })).toBeNull();
+    // Домен сравнивается целиком, а не по окончанию.
+    expect(leadSpam({ email: 'x@notmail.ru' })).toBeNull();
+    expect(leadSpam({ email: 'mail.ru@firma.ua' })).toBeNull();
+  });
+
+  it('поле-ловушка есть в форме, скрыто и уходит вместе с заявкой', () => {
+    for (const page of [landingPage('', 'uk'), landingPage('', 'en')]) {
+      expect(page).toContain('id="lSite" name="website"');
+      expect(page).toContain('tabindex="-1"');
+      expect(page).toContain('website: $("lSite").value');
+    }
+  });
+});

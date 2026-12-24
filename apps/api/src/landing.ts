@@ -600,6 +600,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:10px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.hp{position:absolute;left:-9999px;top:auto;width:1px;height:1px;opacity:0;pointer-events:none}
 svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .wrap{max-width:1320px;margin:0 auto;padding-left:var(--gl);padding-right:var(--gr)}
 
@@ -1149,6 +1150,7 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
     <form class="join" id="leadForm" novalidate>
       <label class="vh" for="lMail" data-t="start.3"></label>
       <input id="lMail" name="email" type="email" data-tp="start.3" autocomplete="email">
+      <input class="hp" id="lSite" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
       <button class="morph" type="submit" id="leadGo" data-s="idle"><span class="m0" data-t="start.4"></span><span class="m1"><i class="spin"></i><bdi data-t="top.28"></bdi></span><span class="m2"><svg class="i"><use href="#i-ok"/></svg><bdi data-t="start.5"></bdi></span></button>
     </form>
     <div class="toast" id="leadMsg" role="status" aria-live="polite" data-t="start.6"></div>
@@ -1438,7 +1440,7 @@ h2{margin:0;font-family:var(--display);font-weight:600;font-size:clamp(25px,4vw,
     if (!okMail(v)){ leadSay(tr("e.mail")); $("lMail").focus(); return; }
     leadBusy = true; lead.set("busy"); leadSay("");
     fetch("/leads", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: v, note: leadNote, locale: langGet() }) })
+      body: JSON.stringify({ email: v, note: leadNote, locale: langGet(), website: $("lSite").value }) })
       .then(function(r){
         if (r.status === 429) throw new Error("rate");
         if (!r.ok) throw new Error("http");
@@ -1475,6 +1477,8 @@ export interface LandingDeps {
 }
 
 interface LeadBody {
+  /** Поле-ловушка: человек его не видит и не заполняет. */
+  website?: string;
   name?: string;
   company?: string;
   email?: string;
@@ -1495,6 +1499,34 @@ function validEmail(v: string): boolean {
   const at = v.indexOf('@');
   const dot = v.lastIndexOf('.');
   return at > 0 && dot > at + 1 && dot < v.length - 2 && !v.includes(' ') && v.length <= 254;
+}
+
+/**
+ * Почтовые домены, с которых заявки приходят только от роботов.
+ *
+ * Все заявки-пустышки за декабрь шли с ящиков одной почтовой службы:
+ * случайные буквы до собаки и просьба «написать в ватсап». Робот при
+ * этом открывает страницу настоящим браузером и заполняет форму, как
+ * человек, — по скорости и заголовкам его не отличить.
+ */
+const SPAM_MAIL_DOMAINS = ['mail.ru', 'bk.ru', 'list.ru', 'inbox.ru', 'internet.ru'];
+
+/**
+ * Похожа ли заявка на робота.
+ *
+ * trap   — заполнено поле, которого человек не видит: это точно робот;
+ * domain — адрес из списка выше: почти наверняка робот, но не точно.
+ *
+ * Разница в том, что с заявкой делают дальше. Первую молча кладут в
+ * базу. О второй уходит письмо с пометкой — на случай, если это всё же
+ * человек, — но в чат поддержки и пушем она не приходит.
+ */
+export function leadSpam(body: { email?: unknown; website?: unknown }): 'trap' | 'domain' | null {
+  if (typeof body.website === 'string' && body.website.trim() !== '') return 'trap';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const domain = email.slice(email.lastIndexOf('@') + 1);
+  if (SPAM_MAIL_DOMAINS.includes(domain)) return 'domain';
+  return null;
 }
 
 /**
@@ -1738,6 +1770,7 @@ export function registerLanding(app: FastifyInstance, opts: LandingDeps): void {
     const body = req.body ?? {};
     const email = (clip(body.email, 254) ?? '').toLowerCase();
     if (!validEmail(email)) return reply.code(400).send({ error: 'bad_email' });
+    const spam = leadSpam({ email, website: body.website });
 
     const lead = {
       name: clip(body.name, 120),
@@ -1760,10 +1793,10 @@ export function registerLanding(app: FastifyInstance, opts: LandingDeps): void {
 
       const ip = (req.headers['x-forwarded-for'] ?? '').toString().split(',')[0]?.trim() || null;
       const inserted = await db.query<{ id: string }>(
-        `INSERT INTO leads (name, email, phone, company, channels, note, locale, ip)
-         VALUES ($1,$2,$3,$4,$5,$6,$7, nullif($8,'')::inet)
+        `INSERT INTO leads (name, email, phone, company, channels, note, locale, ip, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7, nullif($8,'')::inet, $9)
          RETURNING id`,
-        [lead.name, lead.email, lead.phone, lead.company, lead.channels, lead.note, lead.locale, ip],
+        [lead.name, lead.email, lead.phone, lead.company, lead.channels, lead.note, lead.locale, ip, spam ? 'spam' : 'new'],
       );
       return inserted.rows[0]?.id ?? null;
     });
@@ -1773,13 +1806,25 @@ export function registerLanding(app: FastifyInstance, opts: LandingDeps): void {
       return reply.code(429).send({ error: 'too_soon' });
     }
 
-    opts.log('info', 'Новая заявка с промо-страницы', { id: fresh, channels: lead.channels });
+    /* Робот получает тот же ответ, что и человек: по ответу он не
+       должен понять, что его заметили, иначе начнёт подбирать обход. */
+    if (spam === 'trap') {
+      opts.log('info', 'Заявка от робота: заполнено скрытое поле', { id: fresh });
+      return reply.code(201).send({ ok: true });
+    }
+
+    opts.log('info', spam ? 'Заявка похожа на спам: почтовый домен' : 'Новая заявка с промо-страницы', {
+      id: fresh,
+      channels: lead.channels,
+    });
 
     // Письмо отправляем после записи и не роняем ответ, если почта
     // недоступна: заявка уже в базе, а человек не должен видеть ошибку
     // из-за чужого сбоя.
     const lines = [
-      'Новая заявка с промо-страницы Rozmovio',
+      spam
+        ? 'Заявка с промо-страницы Rozmovio, похожая на спам: с таких адресов пишут роботы. В чат поддержки не отправлена.'
+        : 'Новая заявка с промо-страницы Rozmovio',
       '',
       'Имя: ' + (lead.name ?? '—'),
       'Компания: ' + (lead.company ?? '—'),
@@ -1795,7 +1840,7 @@ export function registerLanding(app: FastifyInstance, opts: LandingDeps): void {
     opts.mailer
       .send({
         to: opts.notifyTo,
-        subject: 'Rozmovio: заявка от ' + lead.email,
+        subject: (spam ? 'Rozmovio: [схоже на спам] заявка от ' : 'Rozmovio: заявка от ') + lead.email,
         text: lines,
         html: '<pre style="font:14px/1.6 ui-monospace,Menlo,monospace">' +
           lines.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>',
@@ -1803,6 +1848,8 @@ export function registerLanding(app: FastifyInstance, opts: LandingDeps): void {
       .catch((err: unknown) =>
         opts.log('warn', 'Письмо о заявке не ушло', { error: String(err) }),
       );
+
+    if (spam) return reply.code(201).send({ ok: true });
 
     opts.onLead?.({
       id: fresh,

@@ -533,7 +533,7 @@ function script(slug: string, lang: TopicLang, ui: Record<string, string>, aria:
     '    if (!okMail(v)){ say(D.m.mail); $("lMail").focus(); return; }',
     '    busy = true; state("busy"); say("");',
     '    fetch("/leads", { method: "POST", headers: { "content-type": "application/json" },',
-    '      body: JSON.stringify({ email: v, note: "page: " + D.slug, locale: D.lang }) })',
+    '      body: JSON.stringify({ email: v, note: "page: " + D.slug, locale: D.lang, website: $("lSite").value }) })',
     '      .then(function(r){',
     '        if (r.status === 429) throw new Error("rate");',
     '        if (!r.ok) throw new Error("http");',
