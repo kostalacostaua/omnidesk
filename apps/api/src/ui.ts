@@ -345,6 +345,15 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .att img{max-width:100%;max-height:320px;border-radius:6px;display:block;cursor:zoom-in}
   .att video{max-width:100%;max-height:320px;border-radius:6px;display:block}
   .att audio{width:250px;max-width:100%;display:block}
+  .att .trs{margin-top:6px;max-width:320px;font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+  .att .trs.dim{color:var(--t3);font-size:12.5px}
+  .att .trb{margin-top:6px}
+  .icob.rec{background:var(--crit);color:#fff}
+  .recbar{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13.5px}
+  .recbar .dot{width:9px;height:9px;border-radius:50%;background:var(--crit);animation:recp 1.1s ease-in-out infinite}
+  .recbar .t{font-variant-numeric:tabular-nums;font-weight:600;min-width:38px}
+  @keyframes recp{50%{opacity:.25}}
+  .fileprev audio{height:34px;max-width:230px}
   .att .file{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;
     background:rgba(127,127,127,.14);text-decoration:none;color:inherit;font-size:12.5px}
   .att .file .ic{font-size:16px;line-height:1}
@@ -2984,6 +2993,7 @@ var F = { status:'open', statusId:[], assignee:[], channelId:[], tag:[], q:'', u
 var S = { tab:'profile' };
 var replyTo = null;   // сообщение, на которое отвечаем
 var pendingFile = null; // выбранный, но ещё не отправленный файл
+var pendingVoice = 0;   // это запись голосового: её длина в секундах
 var pendingUrl = null;  // ссылка на него для миниатюры; живёт ровно столько же
 var noteMode = false;   // поле пишет заметку для своих, а не ответ клиенту
 /* Поле пишет SMS: текст уйдёт на телефон клиента мимо канала диалога.
@@ -4047,7 +4057,7 @@ function loadThread(){
           esc(clockTime(m.sent_at)) + '</div>' + esc(c.text || '') + '</div>';
       }
 
-      var body = subj + ig + cm + quote + renderAttachments(m.id, c.attachments) + (c.text ? esc(c.text) : '');
+      var body = subj + ig + cm + quote + renderAttachments(m.id, c.attachments, !isOut) + (c.text ? esc(c.text) : '');
 
       return day + '<div class="mwrap ' + (isOut ? 'out' : 'in') + (tail ? ' tail' : '') +
         '" data-mid="' + m.id +
@@ -4164,7 +4174,7 @@ var ICONS = { document:'📄', sticker:'😀', video:'🎬', audio:'🎵', voice
  * а файл подтягивается отдельной задачей. Показывать в это время пустоту
  * нельзя: оператор решит, что клиент прислал пустое сообщение.
  */
-function renderAttachments(messageId, list){
+function renderAttachments(messageId, list, incoming){
   if (!list || !list.length) return '';
   return list.map(function(a, i){
     if (a.ready === false) {
@@ -4192,8 +4202,22 @@ function renderAttachments(messageId, list){
       return '<div class="att"><img id="' + id + '" alt="' + esc(labelFor(a.type)) + '"></div>';
     if (a.type === 'video')
       return '<div class="att"><video id="' + id + '" controls></video></div>';
+    /* Голосовое: плеер и под ним текст. Текст приезжает вместе с
+       сообщением, когда расшифровка готова; пустой — запись без слов.
+       Кнопка есть только у входящих и только когда расшифровка
+       подключена: чужую речь читают чаще, чем слушают. */
     if (a.type === 'voice' || a.type === 'audio')
-      return '<div class="att"><audio id="' + id + '" controls></audio></div>';
+      return '<div class="att"><audio id="' + id + '" controls></audio>' +
+        (typeof a.transcript === 'string'
+          ? '<div class="trs">' + (a.transcript ? esc(a.transcript) : L('у записі немає слів')) + '</div>'
+          : a.sttError
+          ? '<div class="trs dim">' + L('не вдалося розшифрувати') + '</div>'
+          : incoming && STT.ready
+          ? (STT.mode === 'auto'
+              ? '<div class="trs dim">' + L('розшифровуємо…') + '</div>'
+              : '<button class="ghost mini trb" data-stt="' + messageId + '" data-i="' + i + '">' + L('Розшифрувати') + '</button>')
+          : '') +
+        '</div>';
 
     return '<div class="att"><a class="file" id="' + id + '" download="' +
       esc(a.filename || 'file') + '"><span class="ic">' +
@@ -4293,7 +4317,8 @@ function renderComposer(force){
   var mode = (w.open ? 'open' : 'blocked') + ':' + current + ':' + QR.length +
     ':' + (replyTo ? replyTo.id : '') + ':' + (pendingFile ? (pendingFile.name || '') : '') +
     ':' + (cmt ? 'c' : '') + ':' + (noteMode ? 'n' : '') + ':' + (AI.ready ? 'a' : '') +
-    ':' + (smsMode ? 's' : '') + (SMS.ready ? 'S' : '') + (c && c.phone_e164 ? 'p' : '');
+    ':' + (smsMode ? 's' : '') + (SMS.ready ? 'S' : '') + (c && c.phone_e164 ? 'p' : '') +
+    ':' + (REC ? 'r' : '') + (pendingVoice ? 'v' : '');
   if (!force && box.dataset.mode === mode) return;
 
   // Набранный текст переживает перерисовку — его теряют только вместе
@@ -4361,7 +4386,18 @@ function renderComposer(force){
     /* У картинки — миниатюра, а не одно имя файла. Снимков экрана за
        смену вставляют десяток, и «screenshot-20261001-143012.png»
        не отвечает на единственный вопрос: тот ли это снимок. */
-    (pendingFile
+    (REC
+      ? '<div class="recbar"><span class="dot"></span><span class="t" id="recT">' + recClock() + '</span>' +
+        '<span class="dim">' + L('Запис голосового…') + '</span>' +
+        '<button class="ghost mini" id="recNo" style="margin-left:auto">' + L('Скасувати') + '</button>' +
+        '<button class="mini" id="recOk">' + L('Готово') + '</button></div>'
+      : pendingFile && pendingVoice
+      ? '<div class="fileprev">' +
+        (pendingUrl ? '<audio controls src="' + pendingUrl + '"></audio>' : '') +
+        '<div class="t">' + L('Голосове') + ' · ' + Math.floor(pendingVoice / 60) + ':' +
+        (pendingVoice % 60 < 10 ? '0' : '') + (pendingVoice % 60) +
+        '</div><div class="c" id="fCancel">×</div></div>'
+      : pendingFile
       ? '<div class="fileprev">' +
         (pendingUrl ? '<img class="th" src="' + pendingUrl + '" alt="">' : '') +
         '<div class="t">' + esc(pendingFile.name) + ' · ' +
@@ -4403,6 +4439,8 @@ function renderComposer(force){
     '<div class="crow">' +
     (cmt || plain || (c && (c.channel_type === 'rozetka' || c.channel_type === 'prom')) ? ''
       : L('<button class="icob" id="clip" title="Прикріпити файл">') + icon('clip') + '</button>') +
+    (cmt || plain || noteMode || smsMode || !recCan(c) ? ''
+      : '<button class="icob' + (REC ? ' rec' : '') + '" id="mic" title="' + L('Записати голосове') + '">' + icon('mic') + '</button>') +
     (plain ? '' : L('<button class="icob" id="emo" title="Смайли">') + icon('smile') + '</button>') +
     (plain ? '' : L('<button class="icob" id="tpl" title="Шаблони відповідей">') + icon('bolt') + '</button>') +
     (plain ? '' : '<span class="vr"></span>') +
@@ -4439,6 +4477,9 @@ function renderComposer(force){
 
   if (el('rCancel')) el('rCancel').onclick = function(){ replyTo = null; renderComposer(true) };
   if (el('fCancel')) el('fCancel').onclick = function(){ dropPending(); renderComposer(true) };
+  if (el('mic')) el('mic').onclick = function(){ if (REC) recStop(true); else recStart() };
+  if (el('recOk')) el('recOk').onclick = function(){ recStop(true) };
+  if (el('recNo')) el('recNo').onclick = function(){ recStop(false) };
 
   if (el('clip')) el('clip').onclick = function(){ el('file').click() };
   el('file').onchange = function(){ takeFile(this.files && this.files[0]) };
@@ -5935,6 +5976,19 @@ function toggleEmoji(){
 var EMOJI = ['👍','👎','❤','🔥','🎉','😁','😢','🙏','👌','🤔'];
 
 function bindMessageTools(){
+  Array.prototype.forEach.call(el('msgs').querySelectorAll('[data-stt]'), function(b){
+    b.onclick = function(){
+      busy(b, true);
+      api('/messages/' + b.dataset.stt + '/transcribe', { method:'POST', body:{ index: Number(b.dataset.i) } })
+        .then(function(){ lastThread = null; loadThread() })
+        .catch(function(e){
+          var p = e.payload || {};
+          busy(b, false);
+          toast(p.detail || L('Не вдалося розшифрувати'));
+          if (p.error && p.error !== 'limit' && p.error !== 'network'){ lastThread = null; loadThread() }
+        });
+    };
+  });
   Array.prototype.forEach.call(el('msgs').querySelectorAll('[data-retry]'), function(x){
     x.onclick = function(){
       x.textContent = L('ставлю в чергу...');
@@ -6126,6 +6180,87 @@ function alertLine(text){
  * временем лучше по двум причинам: в переписке видно, когда снимок
  * сделан, и два снимка подряд не выглядят одним и тем же файлом.
  */
+/*
+ * Запись голосового.
+ *
+ * Микрофон включается по нажатию и выключается сразу после записи:
+ * значок записи в браузере не должен гореть, пока человек печатает.
+ * Запись не уходит сама — она ложится в поле как выбранный файл, её
+ * можно прослушать и отменить. Отправленное голосом уже не вернёшь.
+ *
+ * Состояние записи живёт вне поля ответа: поле перерисовывается при
+ * каждом обновлении разговора, а запись в этот момент идёт.
+ */
+var REC = null;
+var VOICE_CH = { telegram_bot:1, telegram_user:1, whatsapp:1 };
+var REC_MAX = 5 * 60;
+
+function recType(){
+  if (!window.MediaRecorder) return '';
+  var list = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4'];
+  for (var i = 0; i < list.length; i++){
+    try { if (MediaRecorder.isTypeSupported(list[i])) return list[i] } catch (e) {}
+  }
+  return '';
+}
+
+function recCan(c){
+  return Boolean(c && VOICE_CH[c.channel_type] && navigator.mediaDevices &&
+    navigator.mediaDevices.getUserMedia && recType());
+}
+
+function recClock(){
+  var s = REC ? Math.floor((Date.now() - REC.at) / 1000) : 0;
+  return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
+}
+
+function recStart(){
+  if (REC) return;
+  var type = recType();
+  navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true } })
+    .then(function(stream){
+      var rec = new MediaRecorder(stream, { mimeType: type });
+      REC = { rec: rec, stream: stream, chunks: [], at: Date.now(), type: type, keep: true, conv: current };
+      rec.ondataavailable = function(e){ if (e.data && e.data.size) REC.chunks.push(e.data) };
+      rec.onstop = recDone;
+      rec.start();
+      REC.tick = setInterval(function(){
+        if (!REC) return;
+        if (el('recT')) el('recT').textContent = recClock();
+        if (Date.now() - REC.at > REC_MAX * 1000) recStop(true);
+      }, 500);
+      renderComposer(true);
+    })
+    .catch(function(){
+      alertLine(L('Браузер не дав доступу до мікрофона. Дозвольте його для цієї сторінки й спробуйте ще раз.'));
+    });
+}
+
+function recStop(keep){
+  if (!REC) return;
+  REC.keep = keep;
+  try { REC.rec.stop() } catch (e) { recDone() }
+}
+
+function recDone(){
+  var r = REC;
+  if (!r) return;
+  REC = null;
+  clearInterval(r.tick);
+  try { r.stream.getTracks().forEach(function(t){ t.stop() }) } catch (e) {}
+  // Ушли в другой разговор, пока шла запись, — она не должна попасть туда.
+  if (!r.keep || r.conv !== current || !r.chunks.length){ renderComposer(true); return }
+  var base = r.type.split(';')[0];
+  var ext = base === 'audio/ogg' ? 'ogg' : base === 'audio/mp4' ? 'm4a' : 'webm';
+  var f;
+  try { f = new File(r.chunks, 'voice.' + ext, { type: base }) } catch (e) { renderComposer(true); return }
+  dropPending();
+  pendingFile = f;
+  pendingVoice = Math.max(1, Math.round((Date.now() - r.at) / 1000));
+  try { pendingUrl = URL.createObjectURL(f) } catch (e) { pendingUrl = null }
+  renderComposer(true);
+}
+
 function takeFile(f){
   if (!f) return;
   // Двадцать мегабайт — предел Telegram для бота. Проверяем здесь,
@@ -6161,6 +6296,7 @@ function dropPending(){
   if (pendingUrl){ try { URL.revokeObjectURL(pendingUrl) } catch (e) {} }
   pendingUrl = null;
   pendingFile = null;
+  pendingVoice = 0;
 }
 
 function fileKind(mime, name){
@@ -6205,7 +6341,7 @@ function send(){
         payload.attachment = {
           filename: pendingFile.name,
           mime: pendingFile.type || 'application/octet-stream',
-          type: fileKind(pendingFile.type, pendingFile.name),
+          type: pendingVoice ? 'voice' : fileKind(pendingFile.type, pendingFile.name),
           dataBase64: b64
         };
       })
@@ -6230,6 +6366,8 @@ function send(){
         p.error === 'file_too_large' ? L('Файл більший за 20 МБ')
         : p.error === 'storage_write_failed' ? p.detail
         : p.error === 'comment_text_only' ? L('У коментарі йде тільки текст')
+        : p.error === 'voice_not_supported' ? L('У цей канал голосові не надсилаються')
+        : p.error === 'voice_format' ? p.detail
         : p.error === 'not_a_comment' ? L('В особисті відповідають лише на коментар')
         : p.reason || p.error || L('Не вдалося надіслати');
     })
@@ -11279,6 +11417,60 @@ function zohoZone(){
  * а кнопка проверки показывает, какие имена заведены в TurboSMS и
  * одобрены ли: до одобрения оператор связи подставит общее.
  */
+/* Расшифровка голосовых. Ключ свой у каждой компании, как у ИИ:
+   голос клиентов уходит в тот сервис, который выбрал владелец. */
+function sttSection(st){
+  st = st || {};
+  var modes = [['auto', L('Розшифровувати вхідні автоматично')], ['manual', L('Лише за кнопкою під голосовим')], ['off', L('Вимкнено')]];
+  var langs = [['', L('Мову визначає сервіс')], ['uk', 'Українська'], ['ru', 'Русский'], ['en', 'English'], ['pl', 'Polski']];
+  return L('<div class="pg-sec"><h3>Голосові повідомлення</h3><div class="card">') +
+    '<div class="t" style="display:flex;align-items:center;gap:8px">' + L('Розшифровка в текст') +
+    (st.connected ? L('<span class="pill good">підключено</span>')
+                  : L('<span class="pill">не підключено</span>')) + '</div>' +
+    '<div class="s" style="color:var(--t2);line-height:1.7;margin-top:6px">' +
+    L('Під голосовим клієнта зʼявляється його текст: розмову можна прочитати, не слухаючи. ') +
+    L('Розшифровує зовнішній сервіс за вашим ключем — записи йдуть туди, куди вирішите ви.</div>') +
+    '<div class="hint">' +
+    L('Безкоштовний варіант — Groq: зареєструйтесь на console.groq.com, створіть ключ у розділі API Keys і вставте його сюди. ') +
+    L('У безкоштовного тарифу є добовий ліміт; адресу й модель нижче міняти не треба. Підійде й будь-який сервіс, сумісний з OpenAI.</div>') +
+    L('<div class="fld" style="margin-top:10px"><label>Ключ API</label>') +
+    '<input id="sttKey" type="password" autocomplete="new-password" placeholder="' +
+      (st.keyHint ? L('збережено, закінчується на …') + esc(st.keyHint) : 'gsk_…') + '"></div>' +
+    L('<div class="fld"><label>Адреса сервісу</label>') +
+    '<input id="sttUrl" value="' + esc(st.baseUrl || '') + '" placeholder="https://api.groq.com/openai/v1"></div>' +
+    L('<div class="fld"><label>Модель</label>') +
+    '<input id="sttModel" value="' + esc(st.model || '') + '" placeholder="whisper-large-v3-turbo"></div>' +
+    '<div class="acts" style="flex-wrap:wrap">' +
+    '<select id="sttMode" style="width:auto;max-width:320px">' + modes.map(function(m){
+      return '<option value="' + m[0] + '"' + ((st.mode || 'auto') === m[0] ? ' selected' : '') + '>' + esc(m[1]) + '</option>';
+    }).join('') + '</select>' +
+    '<select id="sttLang" style="width:auto;max-width:240px">' + langs.map(function(l){
+      return '<option value="' + l[0] + '"' + ((st.language || '') === l[0] ? ' selected' : '') + '>' + esc(l[1]) + '</option>';
+    }).join('') + '</select>' +
+    '<button id="sttSave">' + L('Зберегти') + '</button>' +
+    (st.connected ? '<button class="ghost" id="sttDel">' + L('Відключити') + '</button>' : '') +
+    '</div><div class="err" id="sttErr"></div></div></div>';
+}
+
+function wireStt(){
+  if (el('sttSave')) el('sttSave').onclick = function(){
+    el('sttErr').textContent = '';
+    busy(el('sttSave'), true);
+    api('/settings/stt', { method:'PUT', body:{
+      apiKey: el('sttKey').value.trim(), baseUrl: el('sttUrl').value.trim(), model: el('sttModel').value.trim(),
+      mode: el('sttMode').value, language: el('sttLang').value
+    }}).then(function(){ toast(L('Розшифровку збережено')); sttLoad(); pageIntegrations() })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('sttErr').textContent = p.detail || L('Не вдалося зберегти');
+        busy(el('sttSave'), false);
+      });
+  };
+  if (el('sttDel')) armDelete([el('sttDel')], function(){
+    return api('/settings/stt', { method:'DELETE' }).then(function(){ sttLoad(); pageIntegrations() });
+  });
+}
+
 function smsSection(sm){
   return L('<div class="pg-sec"><h3>SMS</h3><div class="card">') +
     '<div class="t" style="display:flex;align-items:center;gap:8px">TurboSMS' +
@@ -11307,6 +11499,18 @@ function smsSection(sm){
     '<div class="err" id="smsErr">' + esc(sm.lastError || '') + '</div>' +
     '<div class="ok" id="smsOk"></div>' +
     '</div></div>';
+}
+
+/* Расшифровка голосовых: подключена ли и в каком режиме. Нужна ленте,
+   чтобы знать, показывать ли под голосовым кнопку. */
+var STT = { ready:false, mode:'off' };
+function sttLoad(){
+  return api('/settings/stt').then(function(d){
+    STT.ready = Boolean(d && d.connected && d.mode !== 'off');
+    STT.mode = (d && d.mode) || 'off';
+    if (current){ lastThread = null; loadThread() }
+    return d;
+  }).catch(function(){ return null });
 }
 
 function smsLoad(){
@@ -11374,8 +11578,10 @@ function pageIntegrations(){
     api('/settings/crm/bitrix').catch(function(){ return null }),
     api('/settings/webhooks').catch(function(){ return null }),
     api('/settings/sms').catch(function(){ return null }),
-    api('/settings/novaposhta').catch(function(){ return null })
+    api('/settings/novaposhta').catch(function(){ return null }),
+    api('/settings/stt').catch(function(){ return null })
   ]).then(function(res){
+    var stt = res[7] || {};
     var sm = res[5] || {};
     var np = res[6] || { accounts:[] };
     var d = res[0], ai = res[1] || {}, crm = (res[2] && res[2].connections) || [];
@@ -11675,7 +11881,7 @@ function pageIntegrations(){
       /* Страница длинная, а Новая почта и SMS — не CRM: без переходов
          их ищут среди плиток и не находят. */
       '<div class="acts" style="margin:0 0 6px;flex-wrap:wrap">' +
-      [['secNp', L('Нова пошта')], ['secSms', 'SMS'], ['secWh', L('Вебхуки')]].map(function(j){
+      [['secNp', L('Нова пошта')], ['secSms', 'SMS'], ['secStt', L('Голосові')], ['secWh', L('Вебхуки')]].map(function(j){
         return '<button class="ghost mini" data-jump="' + j[0] + '">' + esc(j[1]) + ' ↓</button>';
       }).join('') + '</div>' +
 
@@ -11712,6 +11918,7 @@ function pageIntegrations(){
          магазина, а вебхуки — разработчик, и до них он дойдёт сам. */
       '<div id="secNp">' + npSection(np) + '</div>' +
       '<div id="secSms">' + smsSection(sm) + '</div>' +
+      '<div id="secStt">' + sttSection(stt) + '</div>' +
 
       /* Вебхуки. Не CRM и не плитка: подключений может быть несколько,
          у каждого свой адрес и свой список событий. */
@@ -11761,6 +11968,7 @@ function pageIntegrations(){
 
     wireAi(ai);
     wireSms(sm);
+    wireStt();
     Array.prototype.forEach.call(pageBox().querySelectorAll('[data-jump]'), function(b){
       b.onclick = function(){
         var t = el(b.dataset.jump);
@@ -14778,6 +14986,7 @@ var ICONS = {
   bellOff:'<path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8a6 6 0 0 0-9.3-5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M2 2l20 20"/>',
   exit:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   clip:'<path d="M21 12.8l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 1 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
+  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
   bolt:'<path d="M13 2L4.1 13.3a.7.7 0 0 0 .5 1.2H11l-1 8.5 8.9-11.3a.7.7 0 0 0-.5-1.2H12z"/>',
   plug:'<path d="M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0zM12 18v3"/>',
   link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3A5 5 0 0 0 13.4 3.4l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3A5 5 0 0 0 10.6 20.6l1.7-1.7"/>',
@@ -16790,6 +16999,7 @@ function start(){
     if (AI.ready && current) renderComposer(true);
   }).catch(function(){});
   smsLoad();
+  sttLoad();
   npLoad();
 
   refresh();

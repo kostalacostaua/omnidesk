@@ -26,6 +26,7 @@ import {
   createStorage,
   avatarKey,
   mediaKey,
+  webmOpusToOgg,
   defaultJobOptions,
   jobKey,
   messageEventKey,
@@ -72,6 +73,7 @@ import { registerWidget, ZOHO_FRAME_ANCESTORS } from './widget.js';
 import { registerDocs } from './openapi.js';
 import { registerAi } from './ai.js';
 import { registerSms } from './sms.js';
+import { registerStt } from './stt.js';
 import { registerNovaPoshta } from './novaposhta.js';
 import { registerNotify } from './notify.js';
 import { registerWebchat } from './webchat.js';
@@ -872,6 +874,17 @@ registerAi(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as neve
 
 const sms = registerSms(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
 
+/** Каналы, в которые кабинет отправляет записанное голосовое. */
+const VOICE_CHANNELS: string[] = ['telegram_bot', 'telegram_user', 'whatsapp'];
+
+const stt = registerStt(app, {
+  pool,
+  masterKey,
+  requireAuth: (req) => requireAuth(req as never),
+  storage,
+  log: (level, msg, extra) => app.log[level](extra ?? {}, msg),
+});
+
 registerNovaPoshta(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
 
 const notify = registerNotify(app, {
@@ -1656,6 +1669,22 @@ app.get<{ Params: { id: string } }>('/conversations/:id/messages', async (req, r
     return m.kind === 'sms' && (m.status === 'sent' || m.status === 'pending');
   })) {
     sms.refresh(auth.tenantId, req.params.id);
+  }
+
+  /* Входящее голосовое без текста в открытой ленте — повод его
+     расшифровать. Ответа тоже не ждём: текст приедет со следующим
+     опросом. Проверка здесь, по уже прочитанным строкам, чтобы обычный
+     разговор без голосовых не стоил ни одного лишнего запроса. */
+  if (rows.some((r) => {
+    const m = r as {
+      direction?: string;
+      content?: { attachments?: Array<{ type?: string; storageKey?: string; transcript?: string; sttError?: string }> };
+    };
+    return m.direction === 'in' && (m.content?.attachments ?? []).some(
+      (a) => (a.type === 'voice' || a.type === 'audio') && a.storageKey && a.transcript === undefined && !a.sttError,
+    );
+  })) {
+    stt.auto(auth.tenantId, req.params.id);
   }
 
   return post ? { messages: rows, post } : { messages: rows };
@@ -2511,9 +2540,36 @@ app.post<{
       if (bytes.length > 20 * 1024 * 1024) {
         return reply.code(413).send({ error: 'file_too_large', limit: 20 * 1024 * 1024 });
       }
+      /*
+       * Голосовое, записанное в кабинете. Chrome пишет его в WebM, а
+       * Telegram и WhatsApp показывают голосовым только Ogg — поэтому
+       * запись перекладывается из одной обёртки в другую (звук тот же,
+       * Opus). Safari пишет MP4: его принимают как есть.
+       */
+      let voice: { bytes: Buffer; mime: string; filename: string } | null = null;
+      if (upload.type === 'voice') {
+        const base = String(upload.mime ?? '').split(';')[0]!.trim().toLowerCase();
+        if (base === 'audio/webm') {
+          const made = webmOpusToOgg(bytes);
+          if (made) voice = { bytes: made.ogg, mime: 'audio/ogg', filename: 'voice.ogg' };
+        } else if (base === 'audio/ogg') {
+          voice = { bytes, mime: 'audio/ogg', filename: 'voice.ogg' };
+        } else if (base === 'audio/mp4' || base === 'audio/aac' || base === 'audio/x-m4a') {
+          voice = { bytes, mime: 'audio/mp4', filename: 'voice.m4a' };
+        }
+        if (!voice) {
+          return reply.code(422).send({
+            error: 'voice_format',
+            detail: 'Браузер записав голосове у форматі, який месенджери не приймають.',
+          });
+        }
+      }
+      const fileBytes = voice ? voice.bytes : bytes;
+      const fileMime = voice ? voice.mime : upload.mime || 'application/octet-stream';
+
       const key = mediaKey(auth.tenantId, randomUUID(), 0);
       try {
-        await storage.put(key, bytes, upload.mime || 'application/octet-stream');
+        await storage.put(key, fileBytes, fileMime);
       } catch (err) {
         // Самая частая причина — том смонтирован только на чтение или
         // принадлежит root. Без явного сообщения это выглядит как
@@ -2525,11 +2581,11 @@ app.post<{
         });
       }
       attachment = {
-        type: upload.type || 'document',
+        type: voice ? 'voice' : upload.type || 'document',
         storageKey: key,
-        mime: upload.mime || 'application/octet-stream',
-        filename: upload.filename || 'file',
-        size: bytes.length,
+        mime: fileMime,
+        filename: voice ? voice.filename : upload.filename || 'file',
+        size: fileBytes.length,
         ready: true,
       };
     }
@@ -2563,6 +2619,10 @@ app.post<{
       // и обещать оператору отправку, которая не состоится, незачем.
       if (isCommentChannel(conv.channel_type) && (attachment || template)) {
         return { error: 'comment_text_only' as const };
+      }
+      // Голосовое уходит только туда, где его точно покажут голосовым.
+      if (attachment?.['type'] === 'voice' && !VOICE_CHANNELS.includes(conv.channel_type)) {
+        return { error: 'voice_not_supported' as const };
       }
 
       const verdict = canSendFreeform(conv.channel_type, {
