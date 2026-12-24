@@ -2889,6 +2889,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
         <button role="tab" data-seg="closed" data-t>Закриті<span class="n" id="nClosed"></span></button>
       </div>
       <div class="filters" id="filters">
+        <button class="fbtn" id="fUn"></button>
         <button class="fbtn" id="fCh"></button>
         <button class="fbtn" id="fAs"></button>
         <button class="fbtn" id="fTag"></button>
@@ -2976,7 +2977,7 @@ var ROLE = 'agent';
    Telegram и в WhatsApp» — такой же обычный вопрос, как про один
    канал, и смотреть его в два захода значит держать первый ответ в
    голове. Пустой список означает «все». */
-var F = { status:'open', statusId:[], assignee:[], channelId:[], tag:[], q:'' };
+var F = { status:'open', statusId:[], assignee:[], channelId:[], tag:[], q:'', unread:false };
 var S = { tab:'profile' };
 var replyTo = null;   // сообщение, на которое отвечаем
 var pendingFile = null; // выбранный, но ещё не отправленный файл
@@ -3281,6 +3282,11 @@ function query(){
   if (F.channelId.length) p.push('channelId=' + encodeURIComponent(F.channelId.join(',')));
   if (F.tag.length) p.push('tag=' + encodeURIComponent(F.tag.join(',')));
   if (F.statusId.length) p.push('statusId=' + encodeURIComponent(F.statusId.join(',')));
+  if (F.unread){
+    p.push('unread=1');
+    // Открытый диалог уже прочитан — в списке он остаётся, пока открыт.
+    if (current) p.push('keep=' + encodeURIComponent(current));
+  }
   if (DRILL) p.push('id=' + encodeURIComponent(DRILL));
   if (F.q) p.push('q=' + encodeURIComponent(F.q));
   if (!QUEUE) p.push('order=recent');
@@ -3344,7 +3350,7 @@ function renderList(){
   if (!convs.length){
     lastList = null;
     el('convs').innerHTML = '<div class="empty">' +
-      (F.q ? L('Нічого не знайдено.') : L('Поки порожньо.<br>Напишіть своєму боту — діалог зʼявиться тут.')) +
+      (F.q ? L('Нічого не знайдено.') : F.unread ? L('Немає непрочитаних') : L('Поки порожньо.<br>Напишіть своєму боту — діалог зʼявиться тут.')) +
       '</div>';
     return;
   }
@@ -3489,6 +3495,7 @@ function renderCounts(){
   }
   tickWaits();
   var u = Number(COUNTS.unread || 0);
+  if (el('fUn') && !F.unread) el('fUn').textContent = L('Непрочитані') + (u > 0 ? ' · ' + (u > 99 ? '99+' : u) : '');
   el('railCnt').style.display = u > 0 ? 'block' : 'none';
   el('railCnt').textContent = u > 99 ? '99+' : u;
 }
@@ -15053,6 +15060,21 @@ function paintFilters(){
       openFilter(b, x[1], x[2]);
     };
   });
+  /* Непрочитанные — не список значений, а выключатель: одно нажатие.
+     Число рядом — сколько сообщений не прочитано в открытых диалогах. */
+  var un = el('fUn');
+  if (un){
+    var n = Number(COUNTS.unread || 0);
+    un.textContent = L('Непрочитані') + (n > 0 ? ' · ' + (n > 99 ? '99+' : n) : '');
+    un.classList.toggle('on', F.unread);
+    un.setAttribute('aria-pressed', F.unread ? 'true' : 'false');
+    un.onclick = function(){
+      F.unread = !F.unread;
+      paintFilters();
+      lastList = null;
+      refresh();
+    };
+  }
   paintFilterBox();
 }
 
@@ -16961,7 +16983,7 @@ Array.prototype.forEach.call(document.querySelectorAll('[data-seg]'), function(b
 /* Панель фильтров. Раскрыта, пока в ней что-то выбрано: свёрнутый
    фильтр со значением — это срез, о котором человек не знает. */
 function paintFilterBox(){
-  var box = el('filters'), set = F.channelId.length + F.tag.length + F.statusId.length;
+  var box = el('filters'), set = F.channelId.length + F.tag.length + F.statusId.length + (F.unread ? 1 : 0);
   // Ответственный входит в срез: «Мої» не должно раскрывать панель.
   if (!segNow()) set += F.assignee.length;
   var open = box.classList.contains('on');

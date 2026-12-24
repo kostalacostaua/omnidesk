@@ -101,6 +101,10 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
       limit?: string;
       /** recent — лента по свежести вместо очереди. */
       order?: string;
+      /** 1 — только диалоги с непрочитанным. */
+      unread?: string;
+      /** Диалог, который открыт сейчас: он остаётся в списке и прочитанным. */
+      keep?: string;
     };
   }>('/conversations', async (req, reply) => {
     const auth = requireAuth(req);
@@ -153,6 +157,20 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
 
     const channels = many(q.channelId).filter((v) => UUID.test(v));
     if (channels.length) where.push(`c.channel_id = ANY(${push(channels)}::uuid[])`);
+
+    /*
+     * Только непрочитанные. Открытый диалог становится прочитанным в ту
+     * же секунду, и без оговорки он исчезал бы из списка прямо под
+     * рукой — человек открыл разговор, а строка пропала. Поэтому тот,
+     * что открыт сейчас, остаётся в списке, пока из него не уйдут.
+     */
+    if (q.unread === '1') {
+      where.push(
+        q.keep && UUID.test(q.keep)
+          ? `(c.unread_count > 0 OR c.id = ${push(q.keep)}::uuid)`
+          : `c.unread_count > 0`,
+      );
+    }
 
     /*
      * Один диалог по номеру. Нужен, чтобы из отчёта можно было
