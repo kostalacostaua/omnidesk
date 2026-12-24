@@ -620,6 +620,74 @@ export function registerBitrixOrders(app: FastifyInstance, deps: BitrixOrderDeps
    * руками. Когда позиции есть, сумму считает Битрикс — своё умножение
    * здесь было бы вторым мнением о том, сколько клиент должен.
    */
+  /**
+   * Сделки клиента из Битрикс24.
+   *
+   * Сделка в Битриксе ссылается и на контакт, и на лид, поэтому фильтр
+   * берётся по тому, чем клиент там заведён. Стадия отдаётся кодом —
+   * имя подставляем из разметки воронок, которую и так держим для
+   * формы заказа.
+   */
+  app.get<{ Params: { id: string } }>('/conversations/:id/bitrix-orders', async (req, reply) => {
+    const a = requireAuth(req);
+    if (!a) return reply.code(401).send(auth401);
+
+    const conv = await withTenant(pool, a.tenantId, async (db) => {
+      const { rows } = await db.query<{ crm_module: string | null; crm_record_id: string | null }>(
+        `SELECT ct.crm_module, ct.crm_record_id
+           FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+          WHERE c.id = $1 AND ct.crm_kind = 'bitrix24' AND ${channelScope('c.channel_id', '$2')}`,
+        [req.params.id, a.userId],
+      );
+      return rows[0] ?? null;
+    });
+    if (!conv) return reply.code(404).send({ error: 'not_found' });
+    const recordId = Number(conv.crm_record_id);
+    if (!recordId) return { orders: [], module: 'deal' };
+
+    const got = await linkOf(a.tenantId);
+    if ('error' in got) return reply.code(409).send(got);
+
+    const by = conv.crm_module === 'lead' ? 'LEAD_ID' : conv.crm_module === 'company' ? 'COMPANY_ID' : 'CONTACT_ID';
+    try {
+      const list = (await got.link.call('crm.deal.list', {
+        filter: { [by]: recordId },
+        select: ['ID', 'TITLE', 'STAGE_ID', 'OPPORTUNITY', 'CURRENCY_ID', 'DATE_CREATE'],
+        order: { ID: 'DESC' },
+      })) as Array<Record<string, unknown>> | null;
+
+      // Имена стадий — подсказка: не получили разметку, покажем код.
+      const names = new Map<string, string>();
+      try {
+        for (const p of (await metaOf(a.tenantId, got.link.call)).pipelines) {
+          for (const st of p.stages) names.set(st.id, st.name);
+        }
+      } catch {
+        /* код стадии вместо имени — не повод прятать сделки */
+      }
+
+      const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+      const host = got.title;
+      const orders = (list ?? []).slice(0, 20).map((r) => {
+        const id = text(r['ID']);
+        const stage = text(r['STAGE_ID']);
+        return {
+          id,
+          title: text(r['TITLE']),
+          number: id,
+          stage: names.get(stage) ?? stage,
+          amount: Number(r['OPPORTUNITY']) || 0,
+          currency: text(r['CURRENCY_ID']),
+          createdAt: text(r['DATE_CREATE']),
+          url: host && /^[0-9]+$/.test(id) ? `https://${host}/crm/deal/details/${id}/` : null,
+        };
+      });
+      return { orders, module: 'deal' };
+    } catch (err) {
+      return reply.code(502).send(bitrixFail(err));
+    }
+  });
+
   app.post<{
     Params: { id: string };
     Body: {

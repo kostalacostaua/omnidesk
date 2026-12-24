@@ -925,6 +925,71 @@ export function registerCrm(app: FastifyInstance, deps: CrmDeps): void {
    * руками. Сумму считает Zoho — своё умножение здесь было бы вторым
    * мнением о том, сколько клиент должен.
    */
+  /**
+   * Заказы клиента из Zoho.
+   *
+   * Читаются из того же модуля, в котором заказы у этой компании
+   * создаются: Sales_Orders или Deals. Оператору нужен ответ на «что
+   * с моим заказом» — последние записи, их стадия и сумма, со ссылкой
+   * в Zoho. Ничего не кэшируется: стадию меняют в CRM, и показать
+   * вчерашнюю хуже, чем подождать секунду.
+   *
+   * У лида заказов нет: сделки и заказы в Zoho привязаны к контакту.
+   */
+  app.get<{ Params: { id: string } }>('/conversations/:id/orders', async (req, reply) => {
+    const a = requireAuth(req);
+    if (!a) return reply.code(401).send(auth401);
+
+    const conv = await withTenant(pool, a.tenantId, async (db) => {
+      const { rows } = await db.query<{ crm_module: string | null; crm_record_id: string | null }>(
+        `SELECT ct.crm_module, ct.crm_record_id
+           FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+          WHERE c.id = $1 AND ${channelScope('c.channel_id', '$2')}`,
+        [req.params.id, a.userId],
+      );
+      return rows[0] ?? null;
+    });
+    if (!conv) return reply.code(404).send({ error: 'not_found' });
+    if (!conv.crm_record_id || conv.crm_module !== 'Contacts') return { orders: [], module: '' };
+
+    const z = await zohoFor(a.tenantId);
+    if ('error' in z) return reply.code(409).send(z);
+
+    const s = await orderSettings(a.tenantId);
+    const module = s.module === 'Sales_Orders' ? 'Sales_Orders' : 'Deals';
+    const deals = module === 'Deals';
+    const url = new URL(`${z.inst.api_domain}/crm/v6/Contacts/${conv.crm_record_id}/${module}`);
+    url.searchParams.set(
+      'fields',
+      deals ? 'Deal_Name,Stage,Amount,Closing_Date,Created_Time' : 'Subject,Status,Grand_Total,SO_Number,Created_Time',
+    );
+    url.searchParams.set('per_page', '20');
+    url.searchParams.set('sort_by', 'Created_Time');
+    url.searchParams.set('sort_order', 'desc');
+
+    const res = await fetch(url, { headers: z.head, signal: AbortSignal.timeout(20_000) });
+    // 204 — у контакта нет ни одной записи: это пустой список, а не сбой.
+    if (res.status === 204) return { orders: [], module };
+    if (!res.ok) return reply.code(502).send(await zohoWhy(res, z.inst, a.tenantId));
+
+    const body = (await zohoBody(res)) as { data?: Array<Record<string, unknown>> };
+    const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+    const orders = (body.data ?? []).slice(0, 20).map((r) => {
+      const id = text(r['id']);
+      return {
+        id,
+        title: text(deals ? r['Deal_Name'] : r['Subject']),
+        number: deals ? '' : text(r['SO_Number']),
+        stage: text(deals ? r['Stage'] : r['Status']),
+        amount: Number(deals ? r['Amount'] : r['Grand_Total']) || 0,
+        createdAt: text(r['Created_Time']),
+        // В адресе интерфейса Zoho модули называются по-старому.
+        url: zohoRecordUrl(z.inst.api_domain, deals ? 'Potentials' : 'SalesOrders', id),
+      };
+    });
+    return { orders, module };
+  });
+
   app.post<{
     Params: { id: string };
     Body: {

@@ -72,6 +72,7 @@ import { registerWidget, ZOHO_FRAME_ANCESTORS } from './widget.js';
 import { registerDocs } from './openapi.js';
 import { registerAi } from './ai.js';
 import { registerSms } from './sms.js';
+import { registerNovaPoshta } from './novaposhta.js';
 import { registerNotify } from './notify.js';
 import { registerWebchat } from './webchat.js';
 import { registerSupport } from './support.js';
@@ -870,6 +871,8 @@ registerWidget(app, {
 registerAi(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
 
 const sms = registerSms(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
+
+registerNovaPoshta(app, { pool, masterKey, requireAuth: (req) => requireAuth(req as never) });
 
 const notify = registerNotify(app, {
   pool,

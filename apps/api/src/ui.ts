@@ -2172,6 +2172,22 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .cmode{display:flex;padding:4px;border-radius:999px;background:var(--line);flex:none}
   .cbox.sms-on{box-shadow:inset 0 0 0 2px var(--accent)}
   .smsn{font-size:12px;color:var(--t3);text-align:right;padding:2px 4px 6px}
+  .npp{padding:9px 11px;border-radius:12px;background:var(--bg);margin-top:7px;font-size:12.5px;line-height:1.5}
+  .npp b{font-size:13px;letter-spacing:.2px}
+  .npp .nps{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--line);font-size:11.5px}
+  .npp.g-waiting .nps{background:var(--grad);color:var(--on-grad)}
+  .npp.g-problem .nps{background:var(--crit);color:#fff}
+  .npp.g-received{opacity:.65}
+  .npp .npm{color:var(--t2)}
+  .npp .npa{margin-top:3px;color:var(--t3);font-size:11.5px}
+  .npp .npa span{cursor:pointer;text-decoration:underline}
+  .nppick{max-height:170px;overflow:auto;margin-top:4px;border-radius:10px;background:var(--bg)}
+  .nppick div{padding:7px 10px;font-size:12.5px;cursor:pointer;border-radius:8px}
+  .nppick div:hover{background:var(--line)}
+  .npform{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:12px}
+  .npform .full{grid-column:1 / -1}
+  .npform label{display:block;font-size:11.5px;color:var(--t3);margin-bottom:3px}
+  @media (max-width:640px){ .npform{grid-template-columns:1fr} }
   .cmode button{height:auto;padding:6px 12px;font-size:13px;font-weight:600;border-radius:999px;
     border:0;background:transparent;color:var(--t2);white-space:nowrap}
   .cmode button:hover{background:transparent;color:var(--t1)}
@@ -2967,6 +2983,10 @@ var noteMode = false;   // поле пишет заметку для своих,
    его вместо обычного ответа по невнимательности не должно получаться. */
 var smsMode = false;
 var SMS = { ready:false, sender:'' };
+/* Нова пошта: подключённые ключи (без самих ключей) и посылки клиента
+   открытого диалога. Посылки привязаны к диалогу: при смене разговора
+   чужой список показываться не должен ни на секунду. */
+var NP = { ready:false, accounts:[], conv:null, data:null, one:null };
 /* Начатый звонок: с какой секунды и по какому диалогу. Пока он здесь,
    над полем ответа стоит полоска с вопросом, чем кончилось. Время
    засекаем сами — набор идёт на устройстве оператора, и сколько он
@@ -5596,7 +5616,7 @@ function smsCount(){
   if (!box || !ta) return;
   var m = smsMeasure(ta.value.trim());
   box.textContent = m.chars + ' / ' + m.limit + ' · ' + m.parts + ' SMS';
-  box.style.color = m.chars > m.limit ? 'var(--bad)' : '';
+  box.style.color = m.chars > m.limit ? 'var(--crit)' : '';
 }
 
 /**
@@ -6309,6 +6329,426 @@ function startGo(){
     .then(function(){ if (el('nGo')) busy(b, false) });
 }
 
+/* ══════════════ Заказы клиента из CRM ══════════════ */
+
+/* Заказы привязаны к диалогу, как и посылки: при смене разговора
+   список прошлого клиента не должен мелькнуть в карточке нового. */
+var ORDL = { conv:null, data:null };
+
+/**
+ * Последние заказы клиента из CRM — под кнопкой «Зібрати замовлення».
+ *
+ * Читаются из CRM при открытии карточки и не хранятся у нас: стадию
+ * меняют там, и показывать сохранённую значило бы отвечать клиенту
+ * вчерашним состоянием.
+ */
+function ordListLoad(force){
+  if (!el('oList')) return;
+  var conv = current;
+  if (ORDL.conv === conv && ORDL.data && !force){ ordListPaint(); return }
+  if (ORDL.conv !== conv){ ORDL.conv = conv; ORDL.data = null }
+  ordListPaint();
+  api('/conversations/' + conv + (ORD.crm === 'bitrix24' ? '/bitrix-orders' : '/orders'))
+    .then(function(d){ if (current === conv){ ORDL.data = d; ordListPaint() } })
+    .catch(function(e){
+      if (current !== conv) return;
+      ORDL.data = { orders:[], failed:(e.payload && e.payload.detail) || L('Не вдалося отримати замовлення з CRM') };
+      ordListPaint();
+    });
+}
+
+function ordListPaint(){
+  var box = el('oList');
+  if (!box) return;
+  var d = ORDL.conv === current ? ORDL.data : null;
+  if (!d){ box.innerHTML = L('<div class="dim" style="font-size:12.5px;margin-top:8px">Шукаємо замовлення в CRM…</div>'); return }
+  var list = d.orders || [];
+  box.innerHTML = d.failed
+    ? '<div class="err" style="margin-top:8px">' + esc(d.failed) + '</div>'
+    : !list.length
+      ? L('<div class="dim" style="font-size:12.5px;margin-top:8px">У CRM замовлень цього клієнта ще немає.</div>')
+      : list.map(function(o){
+          var head = (o.number && o.number !== o.id ? '№' + o.number + ' · ' : '') + (o.title || L('Без назви'));
+          return '<div class="npp">' +
+            '<div><b>' + esc(head) + '</b>' +
+              (o.stage ? '<span class="nps">' + esc(o.stage) + '</span>' : '') + '</div>' +
+            '<div class="npm">' +
+              esc([o.amount ? (Math.round(o.amount * 100) / 100) + (o.currency ? ' ' + o.currency : '') : '',
+                   o.createdAt ? fmtDate(o.createdAt) : ''].filter(Boolean).join(' · ')) + '</div>' +
+            (o.url ? '<div class="npa"><a href="' + esc(o.url) + '" target="_blank" rel="noopener">' +
+              L('відкрити в CRM') + '</a></div>' : '') +
+            '</div>';
+        }).join('');
+}
+
+/* ══════════════ Нова пошта ══════════════ */
+
+function npLoad(){
+  return api('/settings/novaposhta').then(function(d){
+    NP.accounts = (d && d.accounts) || [];
+    NP.ready = NP.accounts.length > 0;
+    if (cardData) renderCard();
+    return d;
+  }).catch(function(){ return null });
+}
+
+function npMoney(n){ return (Math.round(n * 100) / 100) + L(' грн') }
+
+/** Одна посылка строкой: номер, состояние словами Новой почты, куда и когда. */
+function npRow(p, extra){
+  var where = [p.cityTo, p.placeTo].filter(Boolean).join(', ');
+  var when = p.receivedAt ? L('отримано ') + p.receivedAt
+    : p.eta ? L('очікується ') + p.eta : '';
+  var money = [
+    p.cod ? L('післяплата ') + npMoney(p.cod) : '',
+    p.declared ? L('оголошена вартість ') + npMoney(p.declared) : ''
+  ].filter(Boolean).join(' · ');
+  var from = p.source === 'created' ? L('створена тут')
+    : p.source === 'manual' ? L('привʼязана вручну') : L('знайдена за телефоном');
+  return '<div class="npp g-' + esc(p.group) + '">' +
+    '<div><b>' + esc(p.number) + '</b><span class="nps">' + esc(p.status || L('стан невідомий')) + '</span></div>' +
+    (where ? '<div class="npm">' + esc(where) + '</div>' : '') +
+    (when || money ? '<div class="npm">' + esc([when, money].filter(Boolean).join(' · ')) + '</div>' : '') +
+    (p.recipient || p.description
+      ? '<div class="npm">' + esc([p.recipient, p.description].filter(Boolean).join(' · ')) + '</div>' : '') +
+    '<div class="npa">' + (extra === 'one' ? '' : esc(from) + (p.account ? ' · ' + esc(p.account) : '') + ' · ') +
+      '<span data-npcopy="' + esc(p.number) + '">' + L('копіювати') + '</span> · ' +
+      '<span data-npsay="' + esc(p.number) + '">' + L('у відповідь') + '</span>' +
+      (extra === 'one' ? ' · <span data-nppin="' + esc(p.number) + '">' + L('привʼязати до клієнта') + '</span>' : '') +
+      (p.source === 'manual' || p.source === 'created'
+        ? ' · <span data-npdel="' + esc(p.number) + '">' + L('відкріпити') + '</span>' : '') +
+    '</div></div>';
+}
+
+function npPaint(){
+  var box = el('npList');
+  if (!box) return;
+  var d = NP.conv === current ? NP.data : null;
+  if (!d){ box.innerHTML = L('<div class="dim" style="font-size:12.5px">Шукаємо посилки…</div>'); return }
+  var list = d.parcels || [];
+  box.innerHTML =
+    (list.length ? list.map(function(p){ return npRow(p) }).join('')
+      : '<div class="dim" style="font-size:12.5px">' +
+        (d.phone ? L('За телефоном клієнта посилок за останні ') + esc(d.days) + L(' днів не знайдено.')
+                 : L('У картці немає телефону — пошук посилок за номером клієнта неможливий.')) + '</div>') +
+    (d.truncated ? L('<div class="hint">Відправок дуже багато — переглянуто лише найновіші.</div>') : '') +
+    ((d.problems || []).length
+      ? '<div class="err" style="margin-top:6px">' + esc(d.problems.join(' · ')) + '</div>' : '') +
+    L('<div class="npa" style="font-size:11.5px;margin-top:6px;color:var(--t3)"><span id="npFresh" style="cursor:pointer;text-decoration:underline">оновити</span></div>');
+  if (el('npOne')) el('npOne').innerHTML = NP.one && NP.conv === current ? npRow(NP.one, 'one') : '';
+  npWireRows();
+}
+
+function npFetch(fresh){
+  var conv = current;
+  if (!conv || !NP.ready) return;
+  if (NP.conv !== conv){ NP.conv = conv; NP.data = null; NP.one = null }
+  npPaint();
+  api('/conversations/' + conv + '/parcels' + (fresh ? '?fresh=1' : '')).then(function(d){
+    if (current !== conv) return;
+    NP.data = d;
+    npPaint();
+  }).catch(function(e){
+    if (current !== conv) return;
+    NP.data = { parcels:[], problems:[(e.payload && e.payload.detail) || L('Не вдалося отримати посилки')], phone:'x', days:'' };
+    npPaint();
+  });
+}
+
+function npWireRows(){
+  var sec = el('npList') && el('npList').parentNode;
+  if (!sec) return;
+  if (el('npFresh')) el('npFresh').onclick = function(){ npFetch(true) };
+  Array.prototype.forEach.call(sec.querySelectorAll('[data-npcopy]'), function(b){
+    b.onclick = function(){ copyText(b.dataset.npcopy); toast(L('Номер скопійовано')) };
+  });
+  Array.prototype.forEach.call(sec.querySelectorAll('[data-npsay]'), function(b){
+    b.onclick = function(){ npSay(b.dataset.npsay) };
+  });
+  Array.prototype.forEach.call(sec.querySelectorAll('[data-nppin]'), function(b){
+    b.onclick = function(){ npCheck(b.dataset.nppin, true) };
+  });
+  Array.prototype.forEach.call(sec.querySelectorAll('[data-npdel]'), function(b){
+    b.onclick = function(){
+      api('/conversations/' + current + '/parcels/' + b.dataset.npdel, { method:'DELETE' })
+        .then(function(){ npFetch(false) }).catch(function(){});
+    };
+  });
+}
+
+/** Номер накладной — в поле ответа. Отправляет оператор сам. */
+function npSay(number){
+  var ta = el('txt');
+  if (!ta){ copyText(number); toast(L('Номер скопійовано')); return }
+  var line = L('ТТН Нової пошти: ') + number;
+  ta.value = ta.value ? ta.value + ' ' + line : line;
+  ta.focus();
+}
+
+function npCheck(number, pin){
+  var err = el('npErr');
+  if (err) err.textContent = '';
+  var digits = String(number || '').replace(/[^0-9]/g, '');
+  if (digits.length < 11){ if (err) err.textContent = L('Номер ТТН — щонайменше 11 цифр'); return }
+  var b = el('npCheck');
+  if (b) busy(b, true);
+  var conv = current;
+  api('/conversations/' + conv + '/parcels/check', { method:'POST', body:{ number: digits, pin: !!pin } })
+    .then(function(r){
+      if (current !== conv) return;
+      if (pin){ NP.one = null; if (el('npNum')) el('npNum').value = ''; npFetch(false); toast(L('Посилку привʼязано до клієнта')) }
+      else { NP.one = r.parcel; npPaint() }
+    })
+    .catch(function(e){
+      var p = e.payload || {};
+      if (el('npErr')) el('npErr').textContent =
+        p.error === 'parcel_not_found' ? L('Нова пошта не знає такої накладної') :
+        p.error === 'bad_number' ? L('Номер ТТН — щонайменше 11 цифр') :
+        p.detail || L('Не вдалося перевірити ТТН');
+    })
+    .then(function(){ if (el('npCheck')) busy(el('npCheck'), false) });
+}
+
+function wireNp(ct){
+  if (!NP.ready || !el('npList')) return;
+  if (NP.conv === current && NP.data) npPaint(); else npFetch(false);
+  el('npCheck').onclick = function(){ npCheck(el('npNum').value, false) };
+  el('npNum').onkeydown = function(ev){ if (ev.key === 'Enter'){ ev.preventDefault(); npCheck(el('npNum').value, false) } };
+  el('npNew').onclick = function(){ npFormOpen(ct) };
+}
+
+/**
+ * Выбор города и отделения.
+ *
+ * Один и тот же для формы накладной и для настроек отправителя:
+ * сначала город по первым буквам, потом отделение по номеру или
+ * улице. Отделение без города не ищется — у Новой почты оно привязано
+ * к городу.
+ */
+function npPlaceHtml(px, place){
+  return '<div class="full"><label>' + L('Місто') + '</label>' +
+    '<input id="' + px + 'City" autocomplete="off" placeholder="' + L('почніть вводити назву') + '" value="' + esc(place.cityName || '') + '">' +
+    '<div class="nppick" id="' + px + 'CityList" style="display:none"></div></div>' +
+    '<div class="full"><label>' + L('Відділення або поштомат') + '</label>' +
+    '<input id="' + px + 'Wh" autocomplete="off" placeholder="' + L('номер або вулиця') + '" value="' + esc(place.warehouseName || '') + '">' +
+    '<div class="nppick" id="' + px + 'WhList" style="display:none"></div></div>';
+}
+
+function npPlaceWire(px, account, place){
+  var tC = null, tW = null;
+  var q = account ? '&account=' + encodeURIComponent(account) : '';
+  function show(id, rows, pick){
+    var box = el(id);
+    if (!box) return;
+    box.style.display = rows.length ? 'block' : 'none';
+    box.innerHTML = rows.map(function(r, i){ return '<div data-i="' + i + '">' + esc(r.name) + '</div>' }).join('');
+    Array.prototype.forEach.call(box.children, function(n){
+      n.onclick = function(){ box.style.display = 'none'; pick(rows[Number(n.dataset.i)]) };
+    });
+  }
+  function warehouses(){
+    if (!place.cityRef) return;
+    api('/np/warehouses?city=' + encodeURIComponent(place.cityRef) + '&q=' + encodeURIComponent(el(px + 'Wh').value) + q)
+      .then(function(r){
+        show(px + 'WhList', r.warehouses || [], function(w){
+          place.warehouseRef = w.ref; place.warehouseName = w.name; el(px + 'Wh').value = w.name;
+        });
+      }).catch(function(){});
+  }
+  el(px + 'City').oninput = function(){
+    place.cityRef = ''; place.warehouseRef = '';
+    clearTimeout(tC);
+    var v = this.value;
+    tC = setTimeout(function(){
+      if (v.trim().length < 2){ show(px + 'CityList', [], null); return }
+      api('/np/cities?q=' + encodeURIComponent(v) + q).then(function(r){
+        show(px + 'CityList', r.cities || [], function(c){
+          place.cityRef = c.ref; place.cityName = c.name; el(px + 'City').value = c.name;
+          place.warehouseRef = ''; place.warehouseName = ''; el(px + 'Wh').value = '';
+          warehouses();
+        });
+      }).catch(function(){});
+    }, 300);
+  };
+  el(px + 'Wh').oninput = function(){
+    place.warehouseRef = '';
+    clearTimeout(tW);
+    tW = setTimeout(warehouses, 300);
+  };
+  el(px + 'Wh').onfocus = function(){ if (place.cityRef && !place.warehouseRef) warehouses() };
+}
+
+/**
+ * Форма накладной.
+ *
+ * Имя и телефон подставлены из карточки: переписывать их руками из
+ * мессенджера — то, ради чего форму и делали. Платит по умолчанию
+ * получатель: так устроено у большинства магазинов, и ошибка в другую
+ * сторону — это доставка за свой счёт.
+ */
+function npFormOpen(ct){
+  if (el('npVeil')) return;
+  var can = NP.accounts.filter(function(a){ return a.canCreate });
+  var v = document.createElement('div');
+  v.className = 'veil';
+  v.id = 'npVeil';
+  var names = String(ct.display_name || '').trim().split(' ').filter(Boolean);
+  var place = { cityRef:'', cityName:'', warehouseRef:'', warehouseName:'' };
+  v.innerHTML = '<div class="sheet" id="npSheet">' +
+    '<div class="orow">' + L('<b>Накладна Нової пошти</b>') +
+      '<span class="x" id="npX" style="cursor:pointer;font-size:18px">×</span></div>' +
+    (!can.length
+      ? L('<div class="hint" style="margin-top:12px">Щоб створювати накладні, вкажіть місто й відділення відправника: Інтеграції → Нова пошта.</div>')
+      : '<div class="npform">' +
+        (can.length > 1
+          ? '<div class="full"><label>' + L('Відправник') + '</label><select id="npAcc">' +
+            can.map(function(a){ return '<option value="' + esc(a.id) + '">' + esc(a.title) + ' — ' + esc(a.sender.city) + '</option>' }).join('') +
+            '</select></div>'
+          : '<div class="full hint" style="margin:0">' + L('Відправник: ') + esc(can[0].title) + ' — ' +
+            esc(can[0].sender.city) + ', ' + esc(can[0].sender.warehouse) + '</div>') +
+        '<div><label>' + L('Прізвище') + '</label><input id="npLast" value="' + esc(names.slice(1).join(' ')) + '"></div>' +
+        '<div><label>' + L('Імʼя') + '</label><input id="npFirst" value="' + esc(names[0] || '') + '"></div>' +
+        '<div class="full"><label>' + L('Телефон отримувача') + '</label><input id="npPhone" inputmode="tel" value="' + esc(ct.phone_e164 || '') + '"></div>' +
+        npPlaceHtml('npF', place) +
+        '<div><label>' + L('Вага, кг') + '</label><input id="npWeight" inputmode="decimal" value="1"></div>' +
+        '<div><label>' + L('Місць') + '</label><input id="npSeats" inputmode="numeric" value="1"></div>' +
+        '<div><label>' + L('Оголошена вартість, грн') + '</label><input id="npDecl" inputmode="decimal" placeholder="500"></div>' +
+        '<div><label>' + L('Післяплата, грн') + '</label><input id="npCod" inputmode="decimal" placeholder="' + L('0 — без післяплати') + '"></div>' +
+        '<div class="full"><label>' + L('Що всередині') + '</label><input id="npDesc" maxlength="100" placeholder="' + L('Одяг, взуття, запчастини…') + '"></div>' +
+        '<div class="full"><label>' + L('Доставку оплачує') + '</label><select id="npPayer">' +
+          '<option value="Recipient">' + L('Отримувач') + '</option>' +
+          '<option value="Sender">' + L('Відправник') + '</option></select></div>' +
+        '</div>' +
+        '<div class="err" id="npFErr" style="margin-top:10px"></div>' +
+        '<div class="acts" style="margin-top:12px;display:flex;gap:9px">' +
+          L('<button id="npGo">Створити накладну</button>') +
+          L('<button class="ghost" id="npNo">Скасувати</button>') + '</div>') +
+    '</div>';
+  document.body.appendChild(v);
+  function close(){ if (v.parentNode) v.parentNode.removeChild(v) }
+  v.onclick = function(ev){ if (ev.target === v) close() };
+  el('npX').onclick = close;
+  if (!can.length) return;
+  el('npNo').onclick = close;
+  npPlaceWire('npF', el('npAcc') ? el('npAcc').value : can[0].id, place);
+
+  var FIELD = {
+    name:L('Вкажіть імʼя та прізвище отримувача'), phone:L('Перевірте телефон отримувача'),
+    place:L('Оберіть місто й відділення зі списку'), weight:L('Вага — від 0,1 до 1000 кг'),
+    seats:L('Кількість місць — від 1 до 50'), declared:L('Вкажіть оголошену вартість'),
+    cod:L('Перевірте суму післяплати'), description:L('Напишіть, що всередині')
+  };
+  el('npGo').onclick = function(){
+    var conv = current;
+    el('npFErr').textContent = '';
+    var num = function(id){ return Number(String(el(id).value || '').replace(',', '.')) };
+    busy(el('npGo'), true);
+    api('/conversations/' + conv + '/parcels', { method:'POST', body:{
+      account: el('npAcc') ? el('npAcc').value : can[0].id,
+      firstName: el('npFirst').value, lastName: el('npLast').value, phone: el('npPhone').value,
+      cityRef: place.cityRef, warehouseRef: place.warehouseRef,
+      weight: num('npWeight'), seats: num('npSeats'), declared: num('npDecl'), cod: num('npCod') || 0,
+      description: el('npDesc').value, payer: el('npPayer').value
+    }}).then(function(r){
+      close();
+      toast(L('Накладну створено: ') + r.number);
+      if (current === conv){ npSay(r.number); npFetch(true) }
+    }).catch(function(e){
+      var p = e.payload || {};
+      el('npFErr').textContent =
+        p.error === 'bad_field' ? (FIELD[p.field] || L('Перевірте поля форми')) :
+        p.error === 'sender_not_ready' ? L('У відправника не вказано місто й відділення — це робиться в інтеграціях') :
+        p.detail || L('Не вдалося створити накладну');
+      busy(el('npGo'), false);
+    });
+  };
+}
+
+/**
+ * Нова пошта в интеграциях: ключи и откуда шлёт каждый отправитель.
+ *
+ * Ключ обратно не показывается — только хвост. Отправителя и его
+ * контактное лицо берём у Новой почты сами при добавлении ключа;
+ * руками остаётся выбрать город и отделение отправки.
+ */
+function npSection(np){
+  var list = (np && np.accounts) || [];
+  return L('<div class="pg-sec"><h3>Нова пошта</h3><div class="card">') +
+    '<div class="s" style="color:var(--t2);line-height:1.7">' +
+    L('Посилки клієнта, перевірка ТТН і створення накладної прямо в картці клієнта. ') +
+    L('Ключів може бути кілька — по одному на відправника.</div>') +
+    list.map(function(a){
+      return '<div class="int-row" style="align-items:flex-start;margin-top:12px"><div style="min-width:0;flex:1">' +
+        '<div class="int-n">' + esc(a.title) + ' <span class="dim" style="font-weight:400">' + esc(a.keyHint) + '</span></div>' +
+        '<div class="int-s" style="white-space:normal">' +
+          esc([a.sender.name, a.sender.contact, a.sender.phone ? '+' + a.sender.phone : ''].filter(Boolean).join(' · ') ||
+              L('відправника в кабінеті Нової пошти не знайдено')) + '</div>' +
+        '<div class="int-s" style="white-space:normal">' +
+          (a.canCreate ? esc(a.sender.city + ', ' + a.sender.warehouse)
+            : '<span style="color:var(--warn)">' + L('Щоб створювати накладні, вкажіть місто й відділення відправки.') + '</span>') + '</div>' +
+        (a.lastError ? '<div class="err">' + esc(a.lastError) + '</div>' : '') +
+        '<div class="npform" id="npEd' + esc(a.id) + '" style="display:none"></div>' +
+        '</div><div class="int-rb">' +
+        '<button class="ghost mini" data-npplace="' + esc(a.id) + '">' + L('Місто й відділення') + '</button>' +
+        '<button class="ghost mini" data-npoff="' + esc(a.id) + '">' + L('Видалити') + '</button></div></div>';
+    }).join('') +
+    L('<div class="row2" style="margin-top:14px"><label class="lbl">Назва</label>') +
+    '<input id="npTitle" maxlength="60" placeholder="' + L('напр. ФОП Іваненко або Склад Львів') + '"></div>' +
+    L('<div class="row2" style="margin-top:9px"><label class="lbl">Ключ API</label>') +
+    '<input id="npKey" type="password" autocomplete="new-password" placeholder="' + L('ключ з кабінету Нової пошти') + '"></div>' +
+    L('<div class="hint">Бізнес-кабінет Нової пошти: Налаштування → Безпека → Створити ключ.</div>') +
+    '<div class="acts" style="margin-top:10px">' + L('<button id="npAdd">Додати ключ</button>') + '</div>' +
+    '<div class="err" id="npSErr"></div>' +
+    '</div></div>';
+}
+
+function wireNpSettings(np){
+  var list = (np && np.accounts) || [];
+  el('npAdd').onclick = function(){
+    el('npSErr').textContent = '';
+    busy(el('npAdd'), true);
+    api('/settings/novaposhta', { method:'POST', body:{ title: el('npTitle').value, apiKey: el('npKey').value } })
+      .then(function(){ toast(L('Ключ Нової пошти додано')); npLoad(); pageIntegrations() })
+      .catch(function(e){
+        var p = e.payload || {};
+        el('npSErr').textContent =
+          p.error === 'bad_key' ? L('Це не схоже на ключ API Нової пошти') :
+          p.error === 'too_many' ? L('Забагато ключів — видаліть зайвий') :
+          p.detail || L('Не вдалося додати ключ');
+        busy(el('npAdd'), false);
+      });
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-npplace]'), function(b){
+    b.onclick = function(){
+      var id = b.dataset.npplace, box = el('npEd' + id);
+      if (box.style.display !== 'none'){ box.style.display = 'none'; return }
+      var acc = list.filter(function(x){ return x.id === id })[0];
+      var place = { cityRef:'', cityName:(acc && acc.sender.city) || '', warehouseRef:'', warehouseName:'' };
+      box.style.display = 'grid';
+      box.innerHTML = npPlaceHtml('npS' + id, place) +
+        '<div class="full"><button class="mini" id="npPS' + id + '">' + L('Зберегти') + '</button>' +
+        '<span class="err" id="npPE' + id + '" style="margin-left:8px"></span></div>';
+      el('npS' + id + 'City').value = '';
+      npPlaceWire('npS' + id, id, place);
+      el('npPS' + id).onclick = function(){
+        if (!place.cityRef || !place.warehouseRef){
+          el('npPE' + id).textContent = L('Оберіть місто й відділення зі списку');
+          return;
+        }
+        api('/settings/novaposhta/' + id, { method:'PATCH', body: place })
+          .then(function(){ toast(L('Місце відправки збережено')); npLoad(); pageIntegrations() })
+          .catch(function(){ el('npPE' + id).textContent = L('Не вдалося зберегти') });
+      };
+    };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-npoff]'), function(b){
+    armDelete([b], function(){
+      return api('/settings/novaposhta/' + b.dataset.npoff, { method:'DELETE' })
+        .then(function(){ npLoad(); pageIntegrations() });
+    });
+  });
+}
+
 /* ══════════════ Карточка клиента ══════════════ */
 
 var cardData = null;
@@ -6383,7 +6823,8 @@ function renderCard(){
         L('<button class="ghost mini" id="oOpen">Зібрати замовлення</button>') +
         '<span class="dim" id="oCnt" style="margin-left:8px;font-size:12.5px"></span>' +
         '<span class="ok" id="oDone"></span>' +
-        '<div class="err" id="oErr"></div>'
+        '<div class="err" id="oErr"></div>' +
+        '<div id="oList"></div>'
       : d.crmUrl
       ? L('<div class="kv2"><div class="k">Картка</div>') +
         '<div><a href="' + esc(d.crmUrl) + L('" target="_blank" rel="noopener">відкрити в Zoho</a></div></div>') +
@@ -6405,7 +6846,8 @@ function renderCard(){
           ? L('<button class="ghost mini" id="oOpen">Зібрати замовлення</button>') +
             '<span class="dim" id="oCnt" style="margin-left:8px;font-size:12.5px"></span>' +
             '<span class="ok" id="oDone"></span>' +
-            '<div class="err" id="oErr"></div>'
+            '<div class="err" id="oErr"></div>' +
+        '<div id="oList"></div>'
           : L('<div class="hint">Клієнт у Zoho — лід, а замовлення робиться на контакт.</div>') +
             '<div class="row2" style="margin-top:7px">' +
             L('<button class="ghost mini" id="cConv">Зробити контактом</button>') +
@@ -6428,6 +6870,20 @@ function renderCard(){
         L('а якщо такого клієнта ще немає — створимо лід.</div>') +
         '<div class="err" id="cCrmErr"></div>') +
 
+    /* Нова пошта. Раздел есть, только когда ключ подключён: кнопка,
+       которая на нажатие отвечает «не налаштовано», — лишний шум в
+       карточке, которую читают между двумя сообщениями. */
+    (NP.ready
+      ? L('</div><div class="sec"><div class="sh">Нова пошта</div>') +
+        '<div id="npList"></div>' +
+        '<div class="row2" style="margin-top:8px">' +
+        L('<input id="npNum" inputmode="numeric" placeholder="номер ТТН" style="font-size:12.5px;padding:6px 9px">') +
+        L('<button class="ghost mini" id="npCheck">Перевірити</button>') +
+        '</div>' +
+        '<div id="npOne"></div><div class="err" id="npErr"></div>' +
+        L('<button class="ghost mini" id="npNew" style="margin-top:8px">Створити ТТН</button>')
+      : '') +
+
     L('</div><div class="sec"><div class="sh">Діалог</div>') +
     '<div class="kv2">' +
       L('<div class="k">Повідомлень</div><div>') + esc((d.stats && d.stats.messages) || 0) + '</div>' +
@@ -6438,6 +6894,8 @@ function renderCard(){
   paintAvatars();
   ORD.crm = d.crmKind === 'bitrix24' ? 'bitrix24' : 'zoho';
   wireOrder();
+  wireNp(ct);
+  ordListLoad();
 
   if (el('cReSync')) el('cReSync').onclick = function(){
     var b = el('cReSync');
@@ -7116,6 +7574,7 @@ function ordCreate(){
     ORD.q = '';
     ORD.autoAmount = true;
     ordClose();
+    ordListLoad(true);
     if (el('oDone')) el('oDone').innerHTML = r.url
       ? '<a href="' + esc(r.url) + L('" target="_blank" rel="noopener">замовлення створено</a>')
       : L('замовлення створено');
@@ -10828,9 +11287,11 @@ function pageIntegrations(){
     api('/settings/crm').catch(function(){ return null }),
     api('/settings/crm/bitrix').catch(function(){ return null }),
     api('/settings/webhooks').catch(function(){ return null }),
-    api('/settings/sms').catch(function(){ return null })
+    api('/settings/sms').catch(function(){ return null }),
+    api('/settings/novaposhta').catch(function(){ return null })
   ]).then(function(res){
     var sm = res[5] || {};
+    var np = res[6] || { accounts:[] };
     var d = res[0], ai = res[1] || {}, crm = (res[2] && res[2].connections) || [];
     var wh = res[4] || { webhooks:[], events:[] };
     var cset = (res[2] && res[2].settings) || {};
@@ -11162,6 +11623,7 @@ function pageIntegrations(){
       '<div class="acts"><button class="ghost" id="whNew">' + L('Додати вебхук') + '</button></div>' +
       '</div></div>' +
 
+      npSection(np) +
       smsSection(sm) +
       aiSection(ai) +
       '</div>';
@@ -11198,6 +11660,7 @@ function pageIntegrations(){
 
     wireAi(ai);
     wireSms(sm);
+    wireNpSettings(np);
   }).catch(sErr);
 }
 
@@ -16129,6 +16592,7 @@ function start(){
     if (AI.ready && current) renderComposer(true);
   }).catch(function(){});
   smsLoad();
+  npLoad();
 
   refresh();
   /*
