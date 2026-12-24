@@ -8,6 +8,10 @@ import QRCode from 'qrcode';
 import {
   GRAPH_VERSION,
   VIBER_CHANNEL,
+  PROM_CHANNEL,
+  PromError,
+  promCheck,
+  promRoot,
   ROZETKA_CHANNEL,
   RozetkaError,
   rozetkaLogin,
@@ -2850,6 +2854,72 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
    * ли имя написал человек. Иначе про опечатку узнают в тот момент,
    * когда клиент уже написал, а ответ не ушёл.
    */
+  /**
+   * Чат Prom.ua.
+   *
+   * Токен создаётся в кабинете Prom и проверяется сразу — запросом к
+   * чату: так видно и то, что токен настоящий, и то, что у него есть
+   * доступ к нужному разделу.
+   */
+  app.post<{ Body: { token?: string; displayName?: string } }>(
+    '/settings/channels/prom',
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (!auth) return reply.code(401).send(auth401);
+
+      const token = String(req.body?.token ?? '').trim();
+      if (!/^[A-Za-z0-9._-]{16,200}$/.test(token)) return reply.code(400).send({ error: 'bad_token' });
+
+      let company: string;
+      try {
+        company = (await promCheck(token, { root: promRoot(process.env) })).company;
+      } catch (err) {
+        const detail = err instanceof PromError ? err.message : 'Prom.ua не відповів';
+        return reply.code(400).send({ error: 'check_failed', detail });
+      }
+
+      const owner = await withSystem(pool, 'владелец канала Prom', async (db) => {
+        const { rows } = await db.query<{ channel_id: string; tenant_id: string }>(
+          `SELECT channel_id, tenant_id FROM channel_routes
+            WHERE channel_type = $1 AND external_id = $2 LIMIT 1`,
+          [PROM_CHANNEL, company],
+        );
+        return rows[0] ?? null;
+      });
+      if (owner && owner.tenant_id !== auth.tenantId) {
+        return reply.code(409).send({
+          error: 'channel_belongs_to_another_tenant',
+          detail: 'Ця компанія Prom.ua вже підключена в іншому акаунті.',
+        });
+      }
+
+      const channelId = owner?.channel_id ?? randomUUID();
+      await withTenant(pool, auth.tenantId, async (db) => {
+        await db.query(
+          `INSERT INTO channels (id, tenant_id, type, display_name, external_id,
+                                 credentials_enc, meta, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')
+           ON CONFLICT (type, external_id) DO UPDATE
+             SET display_name = EXCLUDED.display_name,
+                 credentials_enc = EXCLUDED.credentials_enc,
+                 meta = EXCLUDED.meta, status = 'active', last_error = NULL`,
+          [
+            channelId,
+            auth.tenantId,
+            PROM_CHANNEL,
+            (req.body?.displayName?.trim() || 'Prom.ua').slice(0, 80),
+            company,
+            encryptJson(masterKey, auth.tenantId, { token }),
+            JSON.stringify({ company: /^\d+$/.test(company) ? company : '' }),
+          ],
+        );
+      });
+
+      app.log.info({ channelId }, 'Подключён чат Prom');
+      return reply.code(201).send({ id: channelId });
+    },
+  );
+
   /**
    * Rozetka Маркетплейс.
    *

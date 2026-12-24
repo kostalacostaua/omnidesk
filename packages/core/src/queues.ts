@@ -156,7 +156,7 @@ export interface MtprotoInboundPayload {
 export interface InboundJob {
   channelId: string;
   tenantId: string;
-  provider: 'telegram' | 'meta' | 'mtproto' | 'viber' | 'webchat' | 'custom' | 'resend' | 'gateway' | 'rozetka';
+  provider: 'telegram' | 'meta' | 'mtproto' | 'viber' | 'webchat' | 'custom' | 'resend' | 'gateway' | 'rozetka' | 'prom';
   /** Сырое тело вебхука как есть. */
   payload: unknown;
   receivedAt: string;

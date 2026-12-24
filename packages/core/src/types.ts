@@ -24,6 +24,8 @@ export type ChannelType =
    * о товаре. Сообщения забираются опросом — вебхуков у Rozetka нет.
    */
   | 'rozetka'
+  /** Чат Prom.ua: покупатели пишут компании; сообщения забираются опросом. */
+  | 'prom'
   /**
    * WhatsApp через шлюз: посредник держит сессию WhatsApp Web, клиент
    * подключает свой обычный номер по QR. Не официальный API и не
@@ -233,6 +235,7 @@ export function computeResponseWindow(
     case 'email':
     // У Rozetka окна нет: ответить покупателю можно в любой момент.
     case 'rozetka':
+    case 'prom':
     case 'webchat':
     case 'custom':
     case 'telegram_bot':

@@ -61,6 +61,7 @@ export const CRM_SOURCE: Record<string, string> = {
   whatsapp_user: 'WhatsApp',
   viber_business: 'Viber',
   rozetka: 'Rozetka',
+  prom: 'Prom.ua',
   email: 'Пошта',
   messenger_comments: 'Facebook, коментарі',
   instagram_comments: 'Instagram, коментарі',

@@ -61,6 +61,16 @@ import {
   type CustomOutgoing,
   VIBER_CHANNEL,
   ViberError,
+  PROM_CHANNEL,
+  PROM_PAGE,
+  PromError,
+  normalizeProm,
+  promHistory,
+  promRoot,
+  promSend,
+  promTime,
+  type PromCreds,
+  type PromMessage,
   ROZETKA_CHANNEL,
   RozetkaError,
   normalizeRozetka,
@@ -951,6 +961,32 @@ async function handleInbound(job: InboundJob): Promise<void> {
     log('info', inserted ? 'Сообщение сохранено' : 'Дубликат, пропущен', {
       channelId: channel.id, externalId: m.externalId, channelType: VIBER_CHANNEL,
     });
+    if (inserted && contactId) await enqueueCrm(m, contactId, conversationId);
+    if (inserted && conversationId) {
+      const sent = await onInbound(m, conversationId);
+      if (sent) log('info', 'Бот ответил', { conversationId, replies: sent });
+    }
+    return;
+  }
+  // Prom.ua: сообщение забрано опросом истории чата.
+  if (job.provider === 'prom') {
+    const channel = await findChannelById(job.channelId);
+    if (!channel) {
+      log('warn', 'Канал Prom не найден или отключён', { channelId: job.channelId });
+      return;
+    }
+    const m = normalizeProm(job.payload as PromMessage, {
+      tenantId: channel.tenant_id,
+      channelId: channel.id,
+    });
+    if (!m) return;
+
+    const { inserted, conversationId, contactId } = await persistMessage(m);
+    if (inserted) {
+      log('info', 'Сообщение сохранено', {
+        channelId: channel.id, externalId: m.externalId, channelType: PROM_CHANNEL,
+      });
+    }
     if (inserted && contactId) await enqueueCrm(m, contactId, conversationId);
     if (inserted && conversationId) {
       const sent = await onInbound(m, conversationId);
@@ -2863,6 +2899,8 @@ async function handleOutbound(job: OutboundJob, worker: Worker): Promise<void> {
 
   if (row.channel_type === ROZETKA_CHANNEL) return sendRozetka(job, row, row.peer_id);
 
+  if (row.channel_type === PROM_CHANNEL) return sendProm(job, row, row.peer_id);
+
   if (row.channel_type === WHATSAPP_USER_CHANNEL) {
     // Отправить может только процесс, у которого открыта сессия этого
     // номера. Передаём задачу ему; jobId тот же, повторная передача не
@@ -3328,6 +3366,115 @@ async function sendWhatsApp(job: OutboundJob, row: OutboundRow, peerId: string):
  * стартовать там, где настроены вебхуки, и в проде просто не работает.
  */
 const VIBER_POLL_MS = 20_000;
+
+/* ── Prom.ua ──────────────────────────────────────────────────── */
+
+const promOpts = { root: promRoot(process.env) };
+
+/** Ответ покупателю Prom: в его комнату чата. Вложения пока не отправляются. */
+async function sendProm(job: OutboundJob, row: OutboundRow, room: string): Promise<void> {
+  const creds = decryptJson<PromCreds>(masterKey, job.tenantId, row.credentials_enc);
+  if (!row.text) {
+    await markFailed(job, { reason: 'attachments_not_supported', channelType: PROM_CHANNEL });
+    throw new UnrecoverableError('Вложения в Prom пока не отправляются');
+  }
+  try {
+    const externalId = await promSend(creds.token, room, row.text, promOpts);
+    await withTenant(pool, job.tenantId, async (db) => {
+      await db.query(
+        `UPDATE messages SET status = 'sent', external_id = $2, sent_at = now() WHERE id = $1`,
+        [job.messageId, externalId],
+      );
+    });
+    log('info', 'Отправлено в Prom', { messageId: job.messageId, externalId });
+  } catch (err) {
+    const reason = err instanceof PromError ? err.reason : 'network';
+    const detail = err instanceof Error ? err.message : String(err);
+    await markFailed(job, { reason, detail, channelType: PROM_CHANNEL });
+    // Токен не подошёл или Prom отказал по существу — повтор не поможет.
+    if (reason === 'bad_token' || reason === 'no_access' || reason === 'refused') {
+      throw new UnrecoverableError(detail);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Опрос чата Prom.
+ *
+ * История чата спрашивается по времени: «всё, что отправлено после
+ * отметки», от старых к новым. Отметка — время последнего сообщения,
+ * которое мы видели; при запуске она на сутки назад. Дубли отсекает
+ * база по номеру сообщения, поэтому отметка берётся с запасом в
+ * секунду, а не «строго после».
+ */
+const PROM_POLL_MS = 45_000;
+const promSeen = new Map<string, number>();
+
+async function promTick(): Promise<void> {
+  const routes = await withSystem(pool, 'каналы Prom', async (db) => {
+    const { rows } = await db.query<{ channel_id: string; tenant_id: string }>(
+      `SELECT channel_id, tenant_id FROM channel_routes
+        WHERE channel_type = $1 AND status = 'active'`,
+      [PROM_CHANNEL],
+    );
+    return rows;
+  });
+
+  for (const route of routes) {
+    try {
+      const enc = await withTenant(pool, route.tenant_id, async (db) => {
+        const { rows } = await db.query<{ credentials_enc: Buffer }>(
+          `SELECT credentials_enc FROM channels WHERE id = $1 AND status = 'active' LIMIT 1`,
+          [route.channel_id],
+        );
+        return rows[0]?.credentials_enc ?? null;
+      });
+      if (!enc) continue;
+      const creds = decryptJson<PromCreds>(masterKey, route.tenant_id, enc);
+
+      const since = promSeen.get(route.channel_id) ?? Date.now() - 24 * 3600_000;
+      let newest = since;
+      for (let page = 0; page < 5; page++) {
+        const got = await promHistory(creds.token, new Date(since - 1000), page * PROM_PAGE, promOpts);
+        for (const message of got.messages) {
+          const at = promTime(message.at, new Date(0)).getTime();
+          if (at > newest) newest = at;
+          if (!message.incoming) continue;
+          await inboundQueue.add('prom', {
+            provider: 'prom',
+            channelId: route.channel_id,
+            tenantId: route.tenant_id,
+            payload: message,
+            receivedAt: new Date().toISOString(),
+          }, { jobId: jobKey('pr', route.channel_id, message.id.replace(/:/g, '-')) });
+        }
+        if (got.count < PROM_PAGE) break;
+      }
+      promSeen.set(route.channel_id, newest);
+
+      await withTenant(pool, route.tenant_id, async (db) => {
+        await db.query(`UPDATE channels SET last_error = NULL WHERE id = $1 AND last_error IS NOT NULL`, [route.channel_id]);
+      });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      log('warn', 'Опрос Prom не удался', {
+        channelId: route.channel_id,
+        reason: err instanceof PromError ? err.reason : 'error',
+        error: text.slice(0, 300),
+      });
+      await withTenant(pool, route.tenant_id, async (db) => {
+        await db.query(`UPDATE channels SET last_error = $2::jsonb WHERE id = $1`, [
+          route.channel_id,
+          JSON.stringify({
+            reason: err instanceof PromError ? `prom_${err.reason}` : 'prom_error',
+            detail: text.slice(0, 300),
+          }),
+        ]);
+      }).catch(() => undefined);
+    }
+  }
+}
 
 /* ── Rozetka ──────────────────────────────────────────────────── */
 
@@ -4131,6 +4278,17 @@ scenarioWorker.on('ready', () => log('info', 'Воркер сценариев з
  * на следующий тик, и запросы пошли бы внахлёст. Пауза отсчитывается
  * после окончания работы, а не до её начала.
  */
+void (async function promLoop(): Promise<void> {
+  for (;;) {
+    try {
+      await promTick();
+    } catch (err) {
+      log('error', 'Цикл Prom упал', { error: err instanceof Error ? err.message : String(err) });
+    }
+    await new Promise((resolve) => setTimeout(resolve, PROM_POLL_MS));
+  }
+})();
+
 void (async function rozetkaLoop(): Promise<void> {
   for (;;) {
     try {
