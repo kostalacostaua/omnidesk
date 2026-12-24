@@ -410,7 +410,9 @@ export function registerNovaPoshta(app: FastifyInstance, deps: NpDeps): void {
         try {
           live = new Map((await npTrack(np, numbers, who.phone)).map((p) => [p.number, p]));
         } catch (err) {
-          problems.push(npFailureText(err));
+          // Та же причина уже названа у ключа — второй раз её не пишем.
+          const text = npFailureText(err);
+          if (!problems.some((p) => p.endsWith(text))) problems.push(text);
         }
       }
 
