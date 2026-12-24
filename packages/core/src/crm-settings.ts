@@ -60,6 +60,7 @@ export const CRM_SOURCE: Record<string, string> = {
   // шлюз он к нам попал: для клиента это один и тот же WhatsApp.
   whatsapp_user: 'WhatsApp',
   viber_business: 'Viber',
+  rozetka: 'Rozetka',
   email: 'Пошта',
   messenger_comments: 'Facebook, коментарі',
   instagram_comments: 'Instagram, коментарі',

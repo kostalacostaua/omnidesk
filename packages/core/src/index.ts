@@ -45,6 +45,7 @@ export * from './notify.js';
 export * from './apns.js';
 export * from './turbosms.js';
 export * from './novaposhta.js';
+export * from './rozetka.js';
 export * from './webhook.js';
 export * from './mail.js';
 export * from './paddle.js';

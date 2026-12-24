@@ -61,6 +61,16 @@ import {
   type CustomOutgoing,
   VIBER_CHANNEL,
   ViberError,
+  ROZETKA_CHANNEL,
+  RozetkaError,
+  normalizeRozetka,
+  rozetkaChats,
+  rozetkaLogin,
+  rozetkaRoot,
+  rozetkaSend,
+  rozetkaTime,
+  type RozetkaCreds,
+  type RozetkaMessage,
   waKind,
   waMediaBody,
   waTemplateBody,
@@ -941,6 +951,32 @@ async function handleInbound(job: InboundJob): Promise<void> {
     log('info', inserted ? 'Сообщение сохранено' : 'Дубликат, пропущен', {
       channelId: channel.id, externalId: m.externalId, channelType: VIBER_CHANNEL,
     });
+    if (inserted && contactId) await enqueueCrm(m, contactId, conversationId);
+    if (inserted && conversationId) {
+      const sent = await onInbound(m, conversationId);
+      if (sent) log('info', 'Бот ответил', { conversationId, replies: sent });
+    }
+    return;
+  }
+  // Rozetka: то же, что и Viber, — сообщение уже забрано опросом.
+  if (job.provider === 'rozetka') {
+    const channel = await findChannelById(job.channelId);
+    if (!channel) {
+      log('warn', 'Канал Rozetka не найден или отключён', { channelId: job.channelId });
+      return;
+    }
+    const m = normalizeRozetka(job.payload as RozetkaMessage, {
+      tenantId: channel.tenant_id,
+      channelId: channel.id,
+    });
+    if (!m) return;
+
+    const { inserted, conversationId, contactId } = await persistMessage(m);
+    if (inserted) {
+      log('info', 'Сообщение сохранено', {
+        channelId: channel.id, externalId: m.externalId, channelType: ROZETKA_CHANNEL,
+      });
+    }
     if (inserted && contactId) await enqueueCrm(m, contactId, conversationId);
     if (inserted && conversationId) {
       const sent = await onInbound(m, conversationId);
@@ -2825,6 +2861,8 @@ async function handleOutbound(job: OutboundJob, worker: Worker): Promise<void> {
 
   if (row.channel_type === VIBER_CHANNEL) return sendViber(job, row, row.peer_id);
 
+  if (row.channel_type === ROZETKA_CHANNEL) return sendRozetka(job, row, row.peer_id);
+
   if (row.channel_type === WHATSAPP_USER_CHANNEL) {
     // Отправить может только процесс, у которого открыта сессия этого
     // номера. Передаём задачу ему; jobId тот же, повторная передача не
@@ -3290,6 +3328,189 @@ async function sendWhatsApp(job: OutboundJob, row: OutboundRow, peerId: string):
  * стартовать там, где настроены вебхуки, и в проде просто не работает.
  */
 const VIBER_POLL_MS = 20_000;
+
+/* ── Rozetka ──────────────────────────────────────────────────── */
+
+const rozetkaOpts = { root: rozetkaRoot(process.env) };
+
+/**
+ * Токены Rozetka, по каналу.
+ *
+ * Токен живёт сутки без запросов и продлевается, пока им пользуются,
+ * а опрос идёт раз в минуту — так что вход нужен один раз на запуск
+ * процесса. В базу токен не пишется: потерять его при перезапуске
+ * дешевле, чем хранить ещё один секрет.
+ */
+const rozetkaTokens = new Map<string, string>();
+
+/** Выполнить запрос с токеном канала; на «токен устарел» — войти заново и повторить один раз. */
+async function withRozetka<T>(
+  channelId: string,
+  creds: RozetkaCreds,
+  fn: (token: string) => Promise<T>,
+): Promise<T> {
+  let token = rozetkaTokens.get(channelId);
+  if (!token) {
+    token = (await rozetkaLogin(creds, rozetkaOpts)).token;
+    rozetkaTokens.set(channelId, token);
+  }
+  try {
+    return await fn(token);
+  } catch (err) {
+    if (!(err instanceof RozetkaError) || err.reason !== 'token') throw err;
+    rozetkaTokens.delete(channelId);
+    const fresh = (await rozetkaLogin(creds, rozetkaOpts)).token;
+    rozetkaTokens.set(channelId, fresh);
+    return fn(fresh);
+  }
+}
+
+/**
+ * Ответ покупателю Rozetka.
+ *
+ * У покупателя может быть несколько чатов — по одному на заказ, — а
+ * разговор у нас один. Ответ уходит в тот чат, из которого пришло его
+ * последнее сообщение: именно на него оператор и отвечает.
+ */
+async function sendRozetka(job: OutboundJob, row: OutboundRow, peerId: string): Promise<void> {
+  const creds = decryptJson<RozetkaCreds>(masterKey, job.tenantId, row.credentials_enc);
+
+  if (!row.text) {
+    await markFailed(job, { reason: 'attachments_not_supported', channelType: ROZETKA_CHANNEL });
+    throw new UnrecoverableError('Вложения в Rozetka пока не отправляются');
+  }
+
+  const chatId = await withTenant(pool, job.tenantId, async (db) => {
+    const { rows } = await db.query<{ chat_id: string | null }>(
+      `SELECT content->'rozetka'->>'chatId' AS chat_id
+         FROM messages
+        WHERE conversation_id = $1 AND direction = 'in' AND kind = 'message'
+          AND content->'rozetka'->>'chatId' IS NOT NULL
+        ORDER BY sent_at DESC LIMIT 1`,
+      [job.conversationId],
+    );
+    return rows[0]?.chat_id ?? null;
+  });
+  if (!chatId) {
+    await markFailed(job, { reason: 'no_chat', channelType: ROZETKA_CHANNEL });
+    throw new UnrecoverableError('Неизвестен чат Rozetka: покупатель ещё ничего не писал');
+  }
+
+  try {
+    const externalId = await withRozetka(job.channelId, creds, (token) =>
+      rozetkaSend(token, { chatId, receiverId: peerId, text: row.text as string }, rozetkaOpts),
+    );
+    await withTenant(pool, job.tenantId, async (db) => {
+      await db.query(
+        `UPDATE messages SET status = 'sent', external_id = $2, sent_at = now() WHERE id = $1`,
+        [job.messageId, externalId],
+      );
+    });
+    log('info', 'Отправлено в Rozetka', { messageId: job.messageId, externalId });
+  } catch (err) {
+    const reason = err instanceof RozetkaError ? err.reason : 'network';
+    const detail = err instanceof Error ? err.message : String(err);
+    await markFailed(job, { reason, detail, channelType: ROZETKA_CHANNEL });
+    // Логин не подошёл или Rozetka отказала по существу — повтор не поможет.
+    if (reason === 'bad_login' || reason === 'refused') throw new UnrecoverableError(detail);
+    throw err;
+  }
+}
+
+/**
+ * Опрос чатов Rozetka.
+ *
+ * Раз в минуту, по первой странице каждого вида чатов, от недавно
+ * изменённых: двадцать чатов, в которых за минуту что-то случилось, —
+ * больше, чем бывает у магазина. Вторую страницу читаем, только если
+ * вся первая новее отметки, то есть сообщений пришло больше страницы.
+ *
+ * Отметка — время последнего изменения, которое мы уже видели. При
+ * запуске она на сутки назад: вчерашние неотвеченные вопросы должны
+ * появиться, а архив за год — нет. Дубли отсекает база: у каждого
+ * сообщения свой внешний идентификатор.
+ */
+const ROZETKA_POLL_MS = 60_000;
+const rozetkaSeen = new Map<string, number>();
+
+async function rozetkaTick(): Promise<void> {
+  const routes = await withSystem(pool, 'каналы Rozetka', async (db) => {
+    const { rows } = await db.query<{ channel_id: string; tenant_id: string }>(
+      `SELECT channel_id, tenant_id FROM channel_routes
+        WHERE channel_type = $1 AND status = 'active'`,
+      [ROZETKA_CHANNEL],
+    );
+    return rows;
+  });
+
+  for (const route of routes) {
+    try {
+      const enc = await withTenant(pool, route.tenant_id, async (db) => {
+        const { rows } = await db.query<{ credentials_enc: Buffer }>(
+          `SELECT credentials_enc FROM channels WHERE id = $1 AND status = 'active' LIMIT 1`,
+          [route.channel_id],
+        );
+        return rows[0]?.credentials_enc ?? null;
+      });
+      if (!enc) continue;
+      const creds = decryptJson<RozetkaCreds>(masterKey, route.tenant_id, enc);
+
+      const since = rozetkaSeen.get(route.channel_id) ?? Date.now() - 24 * 3600_000;
+      let newest = since;
+
+      for (const kind of ['orders', 'items'] as const) {
+        for (let page = 1; page <= 3; page++) {
+          const got = await withRozetka(route.channel_id, creds, (token) =>
+            rozetkaChats(token, kind, page, rozetkaOpts),
+          );
+          let allFresh = got.chats.length > 0;
+          for (const chat of got.chats) {
+            const at = rozetkaTime(chat.updated, new Date(0)).getTime();
+            if (at <= since) allFresh = false;
+            if (at > newest) newest = at;
+          }
+          for (const message of got.messages) {
+            if (!message.incoming) continue;
+            // Минута запаса: сообщение, пришедшее в ту же секунду, что и отметка, не теряется.
+            if (rozetkaTime(message.at, new Date(0)).getTime() < since - 60_000) continue;
+            await inboundQueue.add('rozetka', {
+              provider: 'rozetka',
+              channelId: route.channel_id,
+              tenantId: route.tenant_id,
+              payload: message,
+              receivedAt: new Date().toISOString(),
+            // В идентификаторе задачи двоеточие запрещено, а в номере сообщения оно есть.
+            }, { jobId: jobKey('rz', route.channel_id, message.id.replace(/:/g, '-')) });
+          }
+          if (!allFresh || page >= got.pages) break;
+        }
+      }
+      rozetkaSeen.set(route.channel_id, newest);
+
+      await withTenant(pool, route.tenant_id, async (db) => {
+        await db.query(`UPDATE channels SET last_error = NULL WHERE id = $1 AND last_error IS NOT NULL`, [route.channel_id]);
+      });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      log('warn', 'Опрос Rozetka не удался', {
+        channelId: route.channel_id,
+        reason: err instanceof RozetkaError ? err.reason : 'error',
+        error: text.slice(0, 300),
+      });
+      // Причина должна быть видна владельцу канала, а не только в логах.
+      await withTenant(pool, route.tenant_id, async (db) => {
+        // Столбец — JSON: причина кодом, чтобы кабинет сказал её словами, и текст рядом.
+        await db.query(`UPDATE channels SET last_error = $2::jsonb WHERE id = $1`, [
+          route.channel_id,
+          JSON.stringify({
+            reason: err instanceof RozetkaError ? `rozetka_${err.reason}` : 'rozetka_error',
+            detail: text.slice(0, 300),
+          }),
+        ]);
+      }).catch(() => undefined);
+    }
+  }
+}
 
 async function viberTick(): Promise<void> {
   const routes = await withSystem(pool, 'каналы Viber', async (db) => {
@@ -3910,6 +4131,17 @@ scenarioWorker.on('ready', () => log('info', 'Воркер сценариев з
  * на следующий тик, и запросы пошли бы внахлёст. Пауза отсчитывается
  * после окончания работы, а не до её начала.
  */
+void (async function rozetkaLoop(): Promise<void> {
+  for (;;) {
+    try {
+      await rozetkaTick();
+    } catch (err) {
+      log('error', 'Цикл Rozetka упал', { error: err instanceof Error ? err.message : String(err) });
+    }
+    await new Promise((resolve) => setTimeout(resolve, ROZETKA_POLL_MS));
+  }
+})();
+
 void (async function viberLoop(): Promise<void> {
   for (;;) {
     try {

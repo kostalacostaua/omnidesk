@@ -1426,6 +1426,7 @@ export const INBOX_HTML = `<!DOCTYPE html>
   .chico.whatsapp,.chico.whatsapp_cloud,
   .chico.whatsapp_user{background:#179A55}
   .chico.viber_business,.chico.viber_user{background:#7360F2}
+  .chico.rozetka{background:#00A046}
   .chico.webchat{background:#14B8A6;font-size:9px}
   .chico.custom{background:#4B5563;font-size:10px}
   .chico.messenger_comments{background:#0866FF}
@@ -3162,7 +3163,7 @@ function fmtDate(iso){
 var CH = { telegram_bot:'Telegram', telegram_business:'Telegram Business',
   telegram_user:L('Telegram номерний'), whatsapp_cloud:'WhatsApp', whatsapp:'WhatsApp',
   whatsapp_user:L('WhatsApp номерний'), instagram:'Instagram',
-  messenger:'Messenger', viber_business:L('Viber для бізнесу'), webchat:L('Чат на сайті'),
+  messenger:'Messenger', viber_business:L('Viber для бізнесу'), rozetka:'Rozetka', webchat:L('Чат на сайті'),
   viber_user:L('Viber номерний'), custom:L('Власний канал'),
   messenger_comments:L('Facebook, коментарі'), instagram_comments:L('Instagram, коментарі'),
   email:L('Пошта') };
@@ -3931,6 +3932,11 @@ function loadThread(){
       // понимает, о чём именно это письмо.
       var subj = c.email && c.email.subject
         ? '<div class="cmt">' + esc(c.email.subject) + '</div>'
+        /* У покупателя Rozetka чатов несколько — по одному на заказ, —
+           а разговор у нас один. Тема над сообщением говорит, о каком
+           заказе или товаре речь, и в какой чат уйдёт ответ. */
+        : c.rozetka && c.rozetka.subject
+        ? '<div class="cmt">' + esc(c.rozetka.subject) + '</div>'
         : '';
 
       // История и рилс. Пометка стоит над текстом: на что отвечает
@@ -4380,7 +4386,8 @@ function renderComposer(force){
       ? L('<textarea id="txt" rows="1" placeholder="Відповідь під постом — її побачать усі"></textarea>')
       : L('<textarea id="txt" rows="1" placeholder="Напишіть відповідь… / — шаблони"></textarea>')) +
     '<div class="crow">' +
-    (cmt || plain ? '' : L('<button class="icob" id="clip" title="Прикріпити файл">') + icon('clip') + '</button>') +
+    (cmt || plain || (c && c.channel_type === 'rozetka') ? ''
+      : L('<button class="icob" id="clip" title="Прикріпити файл">') + icon('clip') + '</button>') +
     (plain ? '' : L('<button class="icob" id="emo" title="Смайли">') + icon('smile') + '</button>') +
     (plain ? '' : L('<button class="icob" id="tpl" title="Шаблони відповідей">') + icon('bolt') + '</button>') +
     (plain ? '' : '<span class="vr"></span>') +
@@ -9605,7 +9612,7 @@ function editRow(id, value, save, errId){
    автоответы и расписание, и в списке им места нет. */
 
 var CH_ICON = { telegram_bot:'TG', telegram_user:'TG', instagram:'IG', messenger:'FB',
-  whatsapp:'WA', whatsapp_cloud:'WA', whatsapp_user:'WA', viber_business:'VB', viber_user:'VB',
+  whatsapp:'WA', whatsapp_cloud:'WA', whatsapp_user:'WA', viber_business:'VB', viber_user:'VB', rozetka:'RZ',
   webchat:'WEB', custom:'API', messenger_comments:'FB', instagram_comments:'IG', email:'@' };
 
 /*
@@ -10024,6 +10031,17 @@ function tabChannels(){
       L('<div class="acts"><button id="vbGo">Підключити</button></div>') +
       '<div class="err" id="vbErr"></div></div>' +
 
+      '<div class="tile"><div class="t1"><div class="chico rozetka">' + chIcon('rozetka') + '</div>' +
+      L('<div><div class="ttl">Rozetka</div><div class="sub">Чати покупців маркетплейсу</div></div></div>') +
+      L('<div class="sub" style="white-space:normal">Питання про замовлення й товари з кабінету продавця ') +
+      L('зʼявляються тут, відповідь іде покупцеві в Rozetka. Нові повідомлення приходять із затримкою до хвилини.</div>') +
+      L('<div class="hint">У Rozetka немає ключа API — потрібні логін і пароль менеджера магазину. ') +
+      L('Радимо створити окремого менеджера з правом лише на листування: тоді доступ можна відкликати, не змінюючи свій пароль.</div>') +
+      '<div class="row2">' + L('<input id="rzUser" placeholder="Логін менеджера" autocomplete="off">') +
+      L('<input id="rzPass" type="password" placeholder="Пароль" autocomplete="new-password"></div>') +
+      L('<div class="acts"><button id="rzGo">Підключити</button></div>') +
+      '<div class="err" id="rzErr"></div></div>' +
+
       '<div class="tile"><div class="t1"><div class="chico webchat">' + chIcon('webchat') + '</div>' +
       L('<div><div class="ttl">Чат на сайті</div><div class="sub">Кнопка на ваших сторінках</div></div></div>') +
       L('<div class="sub" style="white-space:normal">Створюється за секунду: ми даємо один рядок коду, ') +
@@ -10205,6 +10223,21 @@ function tabChannels(){
           var p = e.payload || {};
           el('vbErr').textContent = p.detail || L('Не вдалося підключити');
           busy(el('vbGo'), false);
+        });
+    };
+    if (el('rzGo')) el('rzGo').onclick = function(){
+      el('rzErr').textContent = '';
+      busy(el('rzGo'), true);
+      api('/settings/channels/rozetka', { method:'POST', body:{
+        username: el('rzUser').value.trim(), password: el('rzPass').value
+      }})
+        .then(function(r){ toast(L('Rozetka підключено') + (r.market ? ': ' + r.market : '')); tabChannels() })
+        .catch(function(e){
+          var p = e.payload || {};
+          el('rzErr').textContent =
+            p.error === 'login_and_password_required' ? L('Введіть логін і пароль менеджера Rozetka') :
+            p.detail || L('Не вдалося підключити');
+          busy(el('rzGo'), false);
         });
     };
     el('metaGo').onclick = startMeta;
@@ -12204,6 +12237,8 @@ function errLabel(e){
      знать, какую он не отметил. */
   if (r === 'wa_no_send_permission')
     return L('у маркера немає права надсилати — згенеруйте його заново з whatsapp_business_messaging');
+  if (r === 'rozetka_bad_login') return L('Rozetka не приймає логін або пароль — підключіть канал заново');
+  if (r.indexOf('rozetka_') === 0) return L('Rozetka не відповідає: ') + ((e && e.detail) || r);
   if (r === 'bad_key') return L('ключ партнера не підійшов — перевірте його в кабінеті');
   if (r === 'refused') return L('партнер відмовив — подробиці в кабінеті партнера');
   return L('помилка: ') + (typeof e === 'string' ? e : JSON.stringify(e));

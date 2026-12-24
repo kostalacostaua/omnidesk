@@ -8,6 +8,10 @@ import QRCode from 'qrcode';
 import {
   GRAPH_VERSION,
   VIBER_CHANNEL,
+  ROZETKA_CHANNEL,
+  RozetkaError,
+  rozetkaLogin,
+  rozetkaRoot,
   WHATSAPP_USER_CHANNEL,
   waLoginKey,
   type WaLoginJob,
@@ -2846,6 +2850,81 @@ export function registerSettings(app: FastifyInstance, deps: SettingsDeps): void
    * ли имя написал человек. Иначе про опечатку узнают в тот момент,
    * когда клиент уже написал, а ответ не ушёл.
    */
+  /**
+   * Rozetka Маркетплейс.
+   *
+   * Ключа API у Rozetka нет — только логин и пароль менеджера. Пароль
+   * проверяется входом прямо сейчас и дальше лежит внутри
+   * зашифрованных учётных данных канала; наружу не возвращается ни в
+   * одном ответе. Советуем заводить для нас отдельного менеджера с
+   * правом только на переписку: тогда отозвать доступ можно, не меняя
+   * пароль владельца магазина.
+   */
+  app.post<{ Body: { username?: string; password?: string; displayName?: string } }>(
+    '/settings/channels/rozetka',
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (!auth) return reply.code(401).send(auth401);
+
+      const username = String(req.body?.username ?? '').trim();
+      const password = String(req.body?.password ?? '');
+      if (!username || !password || username.length > 120 || password.length > 200) {
+        return reply.code(400).send({ error: 'login_and_password_required' });
+      }
+
+      let session;
+      try {
+        session = await rozetkaLogin({ username, password }, { root: rozetkaRoot(process.env) });
+      } catch (err) {
+        const detail = err instanceof RozetkaError ? err.message : 'Rozetka не відповіла';
+        return reply.code(400).send({ error: 'check_failed', detail });
+      }
+
+      // Магазин — то, что отличает один канал от другого; логинов у него может быть несколько.
+      const externalId = session.marketId || username.toLowerCase();
+      const owner = await withSystem(pool, 'владелец канала Rozetka', async (db) => {
+        const { rows } = await db.query<{ channel_id: string; tenant_id: string }>(
+          `SELECT channel_id, tenant_id FROM channel_routes
+            WHERE channel_type = $1 AND external_id = $2 LIMIT 1`,
+          [ROZETKA_CHANNEL, externalId],
+        );
+        return rows[0] ?? null;
+      });
+      if (owner && owner.tenant_id !== auth.tenantId) {
+        return reply.code(409).send({
+          error: 'channel_belongs_to_another_tenant',
+          detail: 'Цей магазин уже підключений в іншому акаунті.',
+        });
+      }
+
+      const channelId = owner?.channel_id ?? randomUUID();
+      const title = req.body?.displayName?.trim() || session.market || 'Rozetka';
+      await withTenant(pool, auth.tenantId, async (db) => {
+        await db.query(
+          `INSERT INTO channels (id, tenant_id, type, display_name, external_id,
+                                 credentials_enc, meta, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')
+           ON CONFLICT (type, external_id) DO UPDATE
+             SET display_name = EXCLUDED.display_name,
+                 credentials_enc = EXCLUDED.credentials_enc,
+                 meta = EXCLUDED.meta, status = 'active', last_error = NULL`,
+          [
+            channelId,
+            auth.tenantId,
+            ROZETKA_CHANNEL,
+            title.slice(0, 80),
+            externalId,
+            encryptJson(masterKey, auth.tenantId, { username, password }),
+            JSON.stringify({ market: session.market, login: username }),
+          ],
+        );
+      });
+
+      app.log.info({ channelId, market: session.marketId }, 'Подключена Rozetka');
+      return reply.code(201).send({ id: channelId, market: session.market });
+    },
+  );
+
   app.post<{ Body: { token?: string; sender?: string; displayName?: string } }>(
     '/settings/channels/viber',
     async (req, reply) => {
