@@ -17,7 +17,9 @@ import {
   canStartChat,
   normalizePhone,
   outreachPeerId,
+  outreachUsernamePeerId,
   outreachWindow,
+  telegramUsername,
   startsWithTemplate,
   isCommentChannel,
   isPlatformOwner,
@@ -1780,10 +1782,17 @@ app.post<{ Body: { channelId?: string; phone?: string; name?: string } }>(
     if (!auth) return reply.code(401).send({ error: 'unauthorized' });
 
     const channelId = String(req.body?.channelId ?? '');
-    const phone = normalizePhone(String(req.body?.phone ?? ''));
+    /* В одном поле приходит номер или имя пользователя Telegram:
+       человек вставляет то, что у него есть. Что из двух это было,
+       видно по самому значению — номер с буквы не начинается. */
+    const rawTo = String(req.body?.phone ?? '');
+    const nick = telegramUsername(rawTo);
+    const phone = nick ? null : normalizePhone(rawTo);
     const name = String(req.body?.name ?? '').trim().slice(0, 120);
     if (!channelId) return reply.code(400).send({ error: 'channel_required' });
-    if (!phone) return reply.code(400).send({ error: 'bad_phone' });
+    if (!phone && !nick) {
+      return reply.code(400).send({ error: /[a-zа-яіїєґ@]/i.test(rawTo) ? 'bad_username' : 'bad_phone' });
+    }
 
     const out = await withTenant(pool, auth.tenantId, async (db) => {
       // Канал из чужого среза не годится: оператору, которому отдали
@@ -1798,18 +1807,27 @@ app.post<{ Body: { channelId?: string; phone?: string; name?: string } }>(
       if (!ch) return { error: 'channel_not_found' as const };
       if (!canStartChat(ch.type)) return { error: 'channel_cannot_start' as const };
       if (ch.status !== 'active') return { error: 'channel_inactive' as const };
+      // По имени пользователя находит только Telegram: у WhatsApp адрес — номер.
+      if (nick && ch.type !== 'telegram_user') return { error: 'username_not_supported' as const };
 
-      const peerId = outreachPeerId(ch.type, phone);
+      const peerId = nick ? outreachUsernamePeerId(nick) : outreachPeerId(ch.type, phone as string);
 
       /*
        * Тот же человек, а не второй такой же. Ищем по связи с каналом:
        * номер в contacts бывает записан по-разному, а связь — это ровно
        * то, по чему потом находит входящее сообщение.
        */
+      /*
+       * С именем пользователя ищем ещё и среди тех, кто уже писал нам
+       * сам: у них адрес давно раскрыт, а имя лежит в профиле. Иначе
+       * знакомому человеку завели бы второй разговор.
+       */
       const { rows: known } = await db.query<{ contact_id: string }>(
         `SELECT contact_id FROM contact_identities
-          WHERE channel_type = $1 AND external_id = $2 LIMIT 1`,
-        [ch.type, peerId],
+          WHERE channel_type = $1
+            AND (external_id = $2 OR ($3::text IS NOT NULL AND lower(raw_profile->>'username') = $3))
+          ORDER BY (external_id = $2) LIMIT 1`,
+        [ch.type, peerId, nick],
       );
 
       let contactId = known[0]?.contact_id ?? null;
@@ -1817,7 +1835,7 @@ app.post<{ Body: { channelId?: string; phone?: string; name?: string } }>(
         const { rows: made } = await db.query<{ id: string }>(
           `INSERT INTO contacts (tenant_id, display_name, phone_e164)
            VALUES ($1, $2, $3) RETURNING id`,
-          [auth.tenantId, name || phone, phone],
+          [auth.tenantId, name || (nick ? `@${nick}` : phone), phone],
         );
         contactId = made[0]!.id;
         const { rows: linked } = await db.query<{ contact_id: string }>(
@@ -1826,7 +1844,7 @@ app.post<{ Body: { channelId?: string; phone?: string; name?: string } }>(
            ON CONFLICT (tenant_id, channel_type, external_id) DO UPDATE
              SET raw_profile = contact_identities.raw_profile
            RETURNING contact_id`,
-          [auth.tenantId, contactId, ch.type, peerId, JSON.stringify({ phone })],
+          [auth.tenantId, contactId, ch.type, peerId, JSON.stringify(nick ? { username: nick } : { phone })],
         );
         contactId = linked[0]!.contact_id;
       }

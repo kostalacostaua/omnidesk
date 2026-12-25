@@ -25,6 +25,8 @@ import {
   mtprotoLoginKey,
   mtprotoPasswordKey,
   parseMasterKey,
+  peerIsUsername,
+  resolvedTelegramUser,
   peerNeedsLookup,
   withSystem,
   withTenant,
@@ -449,7 +451,7 @@ interface OutRow {
     attachments?: Array<{ type: string; storageKey?: string; filename?: string; mime?: string }>;
   } | null;
   peer_id: string | null;
-  raw_profile: { accessHash?: string } | null;
+  raw_profile: { accessHash?: string; tgId?: string } | null;
 }
 
 async function markFailed(job: OutboundJob, failure: Record<string, unknown>): Promise<void> {
@@ -521,6 +523,79 @@ async function lookupByPhone(
   return { id, hash };
 }
 
+/**
+ * Имя пользователя → аккаунт Telegram.
+ *
+ * В отличие от номера, имя Telegram раскрывает без записи в контакты:
+ * оно публичное, и спросить о нём может любой аккаунт. Зато ответом
+ * может оказаться не человек — под именем живут каналы, группы и боты,
+ * а писать первыми мы умеем только людям.
+ *
+ * Таких запросов Telegram разрешает немного в сутки, поэтому найденный
+ * адрес записываем в связь и второй раз не спрашиваем. Отказ «подожди»
+ * наружу не глотаем: он уходит в общий разбор ошибок отправки.
+ */
+async function lookupByUsername(
+  l: Live,
+  tenantId: string,
+  peer: string,
+): Promise<{ id: string; hash: string } | 'not_found' | 'not_user'> {
+  const username = peer.slice(1);
+  let res: { peer?: unknown; users?: unknown[] };
+  try {
+    res = (await l.client.invoke(new Api.contacts.ResolveUsername({ username }))) as typeof res;
+  } catch (err) {
+    if (/USERNAME_NOT_OCCUPIED|USERNAME_INVALID/.test(errText(err))) return 'not_found';
+    throw err;
+  }
+  const who = resolvedTelegramUser(res as Parameters<typeof resolvedTelegramUser>[0]);
+  if (who === 'not_user') return 'not_user';
+  const { id, hash, name } = who;
+  await withTenant(pool, tenantId, async (db) => {
+    /*
+     * Человек мог уже писать нам с этого аккаунта — тогда связь с его
+     * настоящим адресом существует, и вторую такую же база не примет.
+     * В этом случае адрес остаётся именем, а раскрытое кладём рядом:
+     * отправка возьмёт его оттуда и спрашивать Telegram снова не будет.
+     */
+    const { rows: taken } = await db.query(
+      `SELECT 1 FROM contact_identities
+        WHERE channel_type = 'telegram_user' AND external_id = $1 LIMIT 1`,
+      [id],
+    );
+    if (taken.length) {
+      await db.query(
+        `UPDATE contact_identities
+            SET raw_profile = coalesce(raw_profile, '{}'::jsonb)
+                              || jsonb_build_object('accessHash', $2::text, 'tgId', $3::text)
+          WHERE channel_type = 'telegram_user' AND external_id = $1`,
+        [peer, hash, id],
+      );
+      log('warn', 'Имя пользователя раскрылось в аккаунт, который уже есть среди контактов', { username });
+      return;
+    }
+    await db.query(
+      `UPDATE contact_identities
+          SET external_id = $2,
+              raw_profile = coalesce(raw_profile, '{}'::jsonb)
+                            || jsonb_build_object('accessHash', $3::text, 'username', $4::text)
+        WHERE channel_type = 'telegram_user' AND external_id = $1`,
+      [peer, id, hash, username],
+    );
+    // Имя в карточке — настоящее, а не «@ник», если человек его не вписал сам.
+    if (name) {
+      await db.query(
+        `UPDATE contacts c SET display_name = $2
+           FROM contact_identities ci
+          WHERE ci.contact_id = c.id AND ci.channel_type = 'telegram_user'
+            AND ci.external_id = $1 AND c.display_name = $3`,
+        [id, name, peer],
+      );
+    }
+  });
+  return { id, hash };
+}
+
 /** Постоянные отказы: повторять бессмысленно. */
 const PERMANENT = /PEER_ID_INVALID|USER_IS_BLOCKED|INPUT_USER_DEACTIVATED|YOU_BLOCKED_USER|PRIVACY_RESTRICTED|USER_PRIVACY_RESTRICTED|MESSAGE_EMPTY|CHAT_WRITE_FORBIDDEN|REACTION_INVALID/;
 
@@ -557,7 +632,28 @@ async function handleSend(job: OutboundJob, worker: Worker): Promise<void> {
    */
   let peerId = row.peer_id;
   let accessHash = row.raw_profile?.accessHash;
-  if (peerNeedsLookup(peerId)) {
+  if (peerIsUsername(peerId) && row.raw_profile?.tgId && accessHash) {
+    // Имя уже раскрывали: адрес лежит рядом, спрашивать снова незачем.
+    peerId = row.raw_profile.tgId;
+  } else if (peerIsUsername(peerId)) {
+    let found: Awaited<ReturnType<typeof lookupByUsername>>;
+    try {
+      found = await lookupByUsername(l, job.tenantId, peerId);
+    } catch (err) {
+      const e = err as { seconds?: number };
+      if (typeof e.seconds === 'number' && /FLOOD/.test(errText(err))) {
+        await worker.rateLimit(e.seconds * 1000);
+        throw Worker.RateLimitError();
+      }
+      throw err;
+    }
+    if (found === 'not_found' || found === 'not_user') {
+      await markFailed(job, { reason: found === 'not_found' ? 'username_not_found' : 'username_not_user' });
+      throw new UnrecoverableError('Имя пользователя не раскрылось в человека: ' + found);
+    }
+    peerId = found.id;
+    accessHash = found.hash;
+  } else if (peerNeedsLookup(peerId)) {
     const found = await lookupByPhone(l, job.tenantId, peerId).catch(() => null);
     if (!found) {
       await markFailed(job, { reason: 'phone_not_on_telegram' });
@@ -598,7 +694,11 @@ async function handleSend(job: OutboundJob, worker: Worker): Promise<void> {
       sentId = sent.id;
     }
 
-    const externalId = `${row.peer_id}:${sentId}`;
+    /* Адрес в идентификаторе — раскрытый. Эхо этого же сообщения
+       придёт от Telegram с настоящим адресом, и узнать в нём своё можно
+       только по нему: с номером или именем впереди оно показалось бы
+       новым сообщением, написанным с телефона. */
+    const externalId = `${peerId}:${sentId}`;
     l.recentSent.add(externalId);
     if (l.recentSent.size > 5000) l.recentSent.clear();
 

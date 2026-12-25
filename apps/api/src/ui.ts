@@ -3191,6 +3191,16 @@ function isComments(t){ return t === 'messenger_comments' || t === 'instagram_co
 
 var ROLES = { owner:L('Власник'), admin:L('Адміністратор'), agent:L('Оператор'), viewer:L('Спостерігач') };
 
+/* Почему не дошло — словами, когда причина известна и от оператора
+   что-то зависит: набрать другой номер, уточнить нік. */
+function failWhy(m){
+  var r = m && m.failure && m.failure.reason;
+  return r === 'phone_not_on_telegram' ? L('номера немає в Telegram або пошук за номером заборонено')
+    : r === 'username_not_found' ? L('такого імені користувача в Telegram немає')
+    : r === 'username_not_user' ? L('під цим іменем канал, група або бот, а не людина')
+    : '';
+}
+
 function statusLabel(s){
   return { pending:L('надсилається'), sent:L('надіслано'), delivered:L('доставлено'),
            read:L('прочитано'), failed:L('не доставлено') }[s] || s;
@@ -3932,7 +3942,8 @@ function loadThread(){
         (m.status === 'failed' ? ' failed' : '');
       var meta = clockTime(m.sent_at) +
         (m.sender_type === 'bot' ? L(' · бот') : '') +
-        (isOut ? ' · ' + statusLabel(m.status) : '');
+        (isOut ? ' · ' + statusLabel(m.status) : '') +
+        (isOut && m.status === 'failed' && failWhy(m) ? ': ' + failWhy(m) : '');
 
       // Цитата. Текст берём с сервера, если исходное сообщение нашлось,
       // иначе — сохранённый снимок из самого сообщения: клиент мог
@@ -6451,12 +6462,19 @@ function startEsc(e){ if (e.key === 'Escape') startClose() }
 function startHint(){
   var o = el('nCh').options[el('nCh').selectedIndex];
   var t = o ? o.dataset.type : '';
+  /* В Telegram человека находят и по имени пользователя. Поле одно:
+     вставляют то, что есть, — номер, @нік или посилання t.me. */
+  var tg = t === 'telegram_user';
+  var lab = el('nPh').parentNode.querySelector('label');
+  if (lab) lab.textContent = tg ? L('Телефон або @нік') : L('Телефон');
+  el('nPh').placeholder = tg ? L('+380 67 000 00 00 або @username') : '+380 67 000 00 00';
+  el('nPh').setAttribute('inputmode', tg ? 'text' : 'tel');
   el('nHint').innerHTML = (t === 'whatsapp' || t === 'whatsapp_cloud')
     ? L('WhatsApp Business дозволяє першим лише погоджений шаблон — його оберете у діалозі.')
     : t === 'telegram_user'
-    ? L('Telegram знайде людину за номером. Номер потрапить у контакти цього акаунта — інакше ' +
-        'Telegram адресата не віддає. Якщо номера в Telegram немає або людина заборонила ' +
-        'пошук за номером, повідомлення не піде, і ми це покажемо.')
+    ? L('Telegram знайде людину за номером або за іменем користувача: @нік чи посилання t.me. ' +
+        'Номер потрапить у контакти цього акаунта — інакше Telegram адресата не віддає; ' +
+        'з ніком контакт не створюється. Якщо людину не знайдено, повідомлення не піде, і ми це покажемо.')
     : L('Повідомлення піде звичайним текстом.');
 }
 
@@ -6465,7 +6483,11 @@ function startGo(){
   var channelId = el('nCh').value;
   var phone = el('nPh').value.trim();
   el('nErr').textContent = '';
-  if (!phone){ el('nErr').textContent = L('Вкажіть номер'); return }
+  if (!phone){
+    var ot = el('nCh').options[el('nCh').selectedIndex];
+    el('nErr').textContent = ot && ot.dataset.type === 'telegram_user' ? L('Вкажіть номер або @нік') : L('Вкажіть номер');
+    return;
+  }
   busy(b, true);
   api('/conversations', { method:'POST', body:{
     channelId: channelId, phone: phone, name: el('nNm').value.trim()
@@ -6481,6 +6503,8 @@ function startGo(){
       var p = e.payload || {};
       el('nErr').textContent =
         p.error === 'bad_phone' ? L('Номер не схожий на телефон')
+        : p.error === 'bad_username' ? L('Це не схоже ні на номер, ні на імʼя користувача Telegram')
+        : p.error === 'username_not_supported' ? L('За ніком пише тільки Telegram — цьому каналу потрібен номер')
         : p.error === 'channel_cannot_start' ? L('Цим каналом першим написати не можна')
         : p.error === 'channel_inactive' ? L('Канал вимкнено')
         : p.error === 'channel_not_found' ? L('Канал не знайдено')

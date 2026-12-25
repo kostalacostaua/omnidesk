@@ -51,9 +51,43 @@ export function outreachPeerId(type: OutreachChannel, phoneE164: string): string
   return type === 'telegram_user' ? `+${digits}` : digits;
 }
 
+/**
+ * Имя пользователя Telegram из того, что набрал человек.
+ *
+ * Принимаем так, как его обычно копируют: «@name», «name», ссылку
+ * t.me/name. Правила у Telegram простые — латиница, цифры и
+ * подчёркивание, первая буква, от четырёх до тридцати двух знаков, —
+ * и номер телефона под них не подходит: он начинается с цифры или
+ * плюса. Поэтому одно поле ввода на оба случая не путает их.
+ */
+export function telegramUsername(raw: string): string | null {
+  const v = (raw ?? '')
+    .trim()
+    .replace(/^(?:https?:[/][/])?(?:t|telegram)[.]me[/]/i, '')
+    .replace(/^@/, '')
+    .replace(/[/?#].*$/, '');
+  return /^[a-z][a-z0-9_]{3,31}$/i.test(v) ? v.toLowerCase() : null;
+}
+
+/**
+ * Адрес человека, про которого известно только имя пользователя.
+ *
+ * Собака впереди — тот же приём, что и плюс у номера: «адрес ещё не
+ * раскрыт». Раскрытый адрес — число, и ни с плюса, ни с собаки он
+ * начаться не может.
+ */
+export function outreachUsernamePeerId(username: string): string {
+  return `@${username}`;
+}
+
 /** Ждёт ли этот адрес раскрытия службой сессий. */
 export function peerNeedsLookup(peerId: string): boolean {
-  return peerId.startsWith('+');
+  return peerId.startsWith('+') || peerId.startsWith('@');
+}
+
+/** Адрес — имя пользователя, а не номер. */
+export function peerIsUsername(peerId: string): boolean {
+  return peerId.startsWith('@');
 }
 
 /**
@@ -66,4 +100,33 @@ export function peerNeedsLookup(peerId: string): boolean {
  */
 export function outreachWindow(type: OutreachChannel): { type: string; expiresAt: null } {
   return { type: type === 'whatsapp' ? 'standard' : 'none', expiresAt: null };
+}
+
+/**
+ * Кто стоит за именем пользователя — по ответу Telegram.
+ *
+ * Ответ один на всех: под именем может быть человек, канал, группа или
+ * бот. Писать первыми умеем только человеку. Разбор вынесен сюда из
+ * службы сессий, чтобы его можно было проверить без самой службы.
+ */
+export function resolvedTelegramUser(res: {
+  peer?: { className?: string } | null;
+  users?: Array<{
+    className?: string;
+    id?: unknown;
+    accessHash?: unknown;
+    bot?: boolean;
+    firstName?: string | null;
+    lastName?: string | null;
+  }> | null;
+}): { id: string; hash: string; name: string } | 'not_user' {
+  if (res.peer?.className !== 'PeerUser') return 'not_user';
+  const user = (res.users ?? []).find((u) => u.className === 'User');
+  if (!user || user.bot || user.id === undefined || user.id === null) return 'not_user';
+  if (user.accessHash === undefined || user.accessHash === null) return 'not_user';
+  return {
+    id: String(user.id),
+    hash: String(user.accessHash),
+    name: [user.firstName, user.lastName].filter(Boolean).join(' ').trim(),
+  };
 }
