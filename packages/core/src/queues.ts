@@ -85,7 +85,9 @@ export interface CrmSyncJob {
    * секунды и падает по чужим причинам, а передача чата должна
    * происходить мгновенно.
    */
-  kind?: 'find' | 'owner' | 'openline' | 'ol_delivered';
+  kind?: 'find' | 'owner' | 'openline' | 'ol_delivered' | 'call_recording';
+  /** Запись разговора, которую пора передать в CRM. */
+  recordingId?: string;
   /** Сообщение клиента для открытой линии Битрикса. */
   openline?: { messageId: string; text: string; files: string[]; sentAt: string };
   /** Ответ оператора из Битрикса ушёл клиенту: что отметить доставленным. */

@@ -327,6 +327,8 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
           conversation_id: string; contact_id: string; display_name: string | null; phone_e164: string | null;
           channel_id: string; channel_type: string; channel_name: string | null;
           user_name: string | null; user_email: string | null; auto: boolean | null;
+          rec_id: string | null; rec_here: boolean | null; rec_crm: string | null;
+          rec_crm_kind: string | null; rec_error: string | null;
         }>(
           `SELECT m.id, m.sent_at, m.direction,
                   m.content->>'result' AS result,
@@ -334,8 +336,11 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
                   (m.content->>'auto')::bool AS auto,
                   m.conversation_id, c.contact_id, ct.display_name, ct.phone_e164,
                   ch.id AS channel_id, ch.type AS channel_type, ch.display_name AS channel_name,
-                  u.full_name AS user_name, u.email AS user_email
+                  u.full_name AS user_name, u.email AS user_email,
+                  r.id AS rec_id, (r.storage_key IS NOT NULL) AS rec_here, r.crm_status AS rec_crm,
+                  r.crm_kind AS rec_crm_kind, r.crm_error AS rec_error
              FROM messages m
+             LEFT JOIN call_recordings r ON r.call_id = m.external_id
              JOIN conversations c ON c.id = m.conversation_id
              JOIN contacts ct ON ct.id = c.contact_id
              JOIN channels ch ON ch.id = m.channel_id
@@ -372,9 +377,17 @@ export function registerCalls(app: FastifyInstance, deps: CallsDeps): void {
           channelType: r.channel_type,
           channelName: r.channel_name,
           userName: r.user_name || r.user_email || null,
-          // Записи разговоров пока нет: место под неё в ответе уже есть,
-          // чтобы кабинету не пришлось меняться, когда она появится.
-          recording: null,
+          /* Запись разговора: где она сейчас. here — лежит у нас и её
+             можно послушать; иначе она только в CRM. */
+          recording: r.rec_id
+            ? {
+                id: r.rec_id,
+                here: r.rec_here === true,
+                crm: r.rec_crm ?? 'none',
+                crmKind: r.rec_crm_kind,
+                error: r.rec_error,
+              }
+            : null,
         })),
         more,
       };

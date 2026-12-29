@@ -4658,6 +4658,7 @@ async function auditCleanup(): Promise<void> {
 const crmSync = createCrmSync({
   pool,
   redis: connection,
+  storage,
   masterKey,
   clientId: process.env['ZOHO_CLIENT_ID'] ?? '',
   clientSecret: process.env['ZOHO_CLIENT_SECRET'] ?? '',

@@ -61,6 +61,7 @@ import { registerSettings } from './settings.js';
 import { registerInbox } from './inbox.js';
 import { registerDevices } from './devices.js';
 import { registerCalls } from './calls.js';
+import { registerCallRecordings } from './call-recordings.js';
 import { registerWebhooks } from './webhooks.js';
 import { registerEmailAuth } from './auth-email.js';
 import { createMailer } from './mailer.js';
@@ -251,6 +252,15 @@ app.addContentTypeParser(
     }
   },
 );
+
+/**
+ * Запись разговора приходит от кабинета самим звуком, а не JSON-ом:
+ * получасовой файл в base64 был бы на треть больше. Тело отдаём
+ * обработчику как есть.
+ */
+app.addContentTypeParser(/^audio[/]/, { parseAs: 'buffer' }, (_req, body, done) => {
+  done(null, body);
+});
 
 app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => {
   const buf = body as Buffer;
@@ -960,6 +970,15 @@ registerCalls(app, {
   callEnded: (tenantId, payload, dedup) =>
     enqueueNotify(pool, callNotifyQueue, tenantId, 'message.new', payload, dedup),
   ...(CALLS_GRAPH_ROOT ? { graphRoot: CALLS_GRAPH_ROOT } : {}),
+});
+
+registerCallRecordings(app, {
+  pool,
+  redis,
+  storage,
+  crmQueue,
+  requireAuth: (req) => requireAuth(req as never),
+  log: (level, msg, extra) => app.log[level](extra ?? {}, msg),
 });
 
 registerAnalytics(app, {
@@ -1682,6 +1701,14 @@ app.get<{ Params: { id: string } }>('/conversations/:id/messages', async (req, r
       `SELECT * FROM (
          SELECT m.id, m.direction, m.sender_type, m.content, m.status, m.kind,
                 m.sent_at, m.failure, m.reactions, m.external_id,
+                -- Запись разговора у отметки о звонке: есть ли она и
+                -- лежит ли у нас или уже только в CRM.
+                CASE WHEN m.kind = 'call' THEN (
+                  SELECT jsonb_build_object('id', r.id, 'here', r.storage_key IS NOT NULL,
+                                            'crm', r.crm_status, 'crmKind', r.crm_kind)
+                    FROM call_recordings r
+                   WHERE r.call_id = m.external_id LIMIT 1
+                ) END              AS recording,
                 u.full_name         AS author_name,
                 q.id                AS reply_to_id,
                 q.content->>'text'  AS reply_to_text,

@@ -83,9 +83,25 @@ describe('звук звонка Telegram в браузере', () => {
     expect(open).toContain('st.wsTry < 6');
   });
 
+  it('запись начинается с разговором и снимается до того, как закроется звук', () => {
+    const live = UI.slice(UI.indexOf('function callLive'), UI.indexOf('function callClock'));
+    expect(live).toContain('callRecStart();');
+    const drop = UI.slice(UI.indexOf('function callDrop'), UI.indexOf('function callMute'));
+    expect(drop.indexOf('callRecStop()')).toBeGreaterThan(-1);
+    expect(drop.indexOf('callRecStop()')).toBeLessThan(drop.indexOf('callFree('));
+    // Без включённой настройки записи нет вовсе.
+    const rec = UI.slice(UI.indexOf('function callRecStart'), UI.indexOf('function callRecRemote'));
+    expect(rec).toContain('if (!CALLREC.record ||');
+    // Голос собеседника подключается у обоих каналов.
+    const remote = UI.slice(UI.indexOf('function callRecRemote'), UI.indexOf('function callRecStop'));
+    expect(remote).toContain('CALL.playNode.connect(r.dest)');
+    expect(remote).toContain('createMediaStreamSource(a.srcObject).connect(r.dest)');
+  });
+
   it('звуковой контекст заводится в самом нажатии', () => {
     const start = UI.slice(UI.indexOf('function callStart'), UI.indexOf('function callDial'));
-    expect(start).toContain("if (c.channel_type === 'telegram_user') callCtx();");
+    // У Telegram через контекст идёт разговор, у WhatsApp он нужен записи.
+    expect(start).toContain("if (c.channel_type === 'telegram_user' || CALLREC.record) callCtx();");
     expect(start.indexOf('callCtx()')).toBeLessThan(start.indexOf("api('/conversations/'"));
     const acc = UI.slice(UI.indexOf('function callAccept'), UI.indexOf('function callReject'));
     expect(acc.indexOf('callCtx()')).toBeLessThan(acc.indexOf('callMedia()'));

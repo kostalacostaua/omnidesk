@@ -1,8 +1,15 @@
 import type { Redis } from 'ioredis';
 import {
   CrmError,
+  bitrixAttachRecording,
   bitrixFindOrCreateVia,
   bitrixLink,
+  pipedriveAttachRecording,
+  recordingComment,
+  recordingFileName,
+  zohoAttachRecording,
+  type RecordingFile,
+  type Storage,
   olDelivered,
   olSend,
   type BitrixCreds,
@@ -41,6 +48,8 @@ import {
 export interface CrmDeps {
   pool: Pool;
   redis: Redis;
+  /** Хранилище: оттуда берётся запись разговора, которую несём в CRM. */
+  storage: Storage;
   masterKey: Buffer;
   clientId: string;
   clientSecret: string;
@@ -55,7 +64,7 @@ interface Installation {
 }
 
 export function createCrmSync(deps: CrmDeps) {
-  const { pool, redis, masterKey, log } = deps;
+  const { pool, redis, masterKey, log, storage } = deps;
 
   async function installationFor(tenantId: string): Promise<Installation | null> {
     return withTenant(pool, tenantId, async (db) => {
@@ -341,6 +350,7 @@ export function createCrmSync(deps: CrmDeps) {
       log('info', 'Контакт связан с CRM', {
         contactId: job.contactId, crm: conn.kind, module: match.module, recordId: match.recordId,
       });
+      await pushWaiting(job.tenantId, job.contactId);
       return true;
     } catch (err) {
       const message = err instanceof CrmError ? err.message : 'CRM не ответила';
@@ -444,7 +454,153 @@ export function createCrmSync(deps: CrmDeps) {
     }
   }
 
+  /**
+   * Запись разговора — в карточку клиента.
+   *
+   * Куда нести, решает связь клиента с CRM: Zoho — вложением в лида
+   * или контакт, Битрикс — комментарием с файлом в ленте, Pipedrive —
+   * файлом в карточку человека. Клиента в CRM ещё нет — запись ждёт у
+   * нас с пометкой и уйдёт, когда его заведут.
+   *
+   * При хранении «только в CRM» файл у нас удаляется после того, как
+   * CRM его приняла, и ни мгновением раньше.
+   */
+  async function pushRecording(tenantId: string, recordingId: string): Promise<void> {
+    const rec = await withTenant(pool, tenantId, async (db) => {
+      const { rows } = await db.query<{
+        id: string; storage_key: string | null; mime: string; seconds: number; direction: string;
+        created_at: Date; crm_status: string; channel_type: string; channel_name: string | null;
+        crm_kind: string | null; crm_module: string | null; crm_record_id: string | null;
+        operator: string | null; keep: string | null;
+      }>(
+        `SELECT r.id, r.storage_key, r.mime, r.seconds, r.direction, r.created_at, r.crm_status,
+                ch.type AS channel_type, ch.display_name AS channel_name,
+                ct.crm_kind, ct.crm_module, ct.crm_record_id,
+                coalesce(u.full_name, u.email) AS operator,
+                (SELECT keep FROM call_settings LIMIT 1) AS keep
+           FROM call_recordings r
+           JOIN conversations c ON c.id = r.conversation_id
+           JOIN contacts ct ON ct.id = c.contact_id
+           JOIN channels ch ON ch.id = r.channel_id
+           LEFT JOIN users u ON u.id = r.user_id
+          WHERE r.id = $1`,
+        [recordingId],
+      );
+      return rows[0] ?? null;
+    });
+    if (!rec || !rec.storage_key || rec.crm_status === 'sent') return;
+
+    const mark = (status: string, extra: { kind?: string | null; ref?: string; error?: string | null } = {}) =>
+      withTenant(pool, tenantId, async (db) => {
+        await db.query(
+          `UPDATE call_recordings
+              SET crm_status = $2, crm_kind = coalesce($3, crm_kind), crm_ref = coalesce($4, crm_ref),
+                  crm_error = $5, crm_at = CASE WHEN $2 = 'sent' THEN now() ELSE crm_at END
+            WHERE id = $1`,
+          [rec.id, status, extra.kind ?? null, extra.ref ?? null, extra.error ?? null],
+        );
+      });
+
+    if (!rec.crm_record_id || !rec.crm_module) {
+      await mark('no_record');
+      return;
+    }
+
+    const file = await storage.get(rec.storage_key);
+    if (!file) {
+      await mark('failed', { error: 'Файл запису не знайдено у сховищі' });
+      return;
+    }
+    const ext = rec.storage_key.slice(rec.storage_key.lastIndexOf('.') + 1);
+    const upload: RecordingFile = {
+      name: recordingFileName(rec.created_at, rec.channel_type, ext),
+      body: file.body,
+      mime: rec.mime,
+    };
+    const comment = recordingComment({
+      direction: rec.direction === 'out' ? 'out' : 'in',
+      channel: /telegram/.test(rec.channel_type) ? 'Telegram' : 'WhatsApp',
+      seconds: rec.seconds,
+      operator: rec.operator,
+    });
+
+    const kind = rec.crm_kind === 'bitrix24' || rec.crm_kind === 'pipedrive' ? rec.crm_kind : 'zoho';
+    try {
+      let ref = '';
+      if (kind === 'zoho') {
+        const inst = await installationFor(tenantId);
+        const token = inst ? await accessToken(tenantId, inst) : null;
+        if (!inst || !token) {
+          await mark('failed', { kind, error: 'Zoho не підключена' });
+          return;
+        }
+        ref = await zohoAttachRecording(inst.api_domain, token, rec.crm_module, rec.crm_record_id, upload);
+      } else {
+        const conn = await withTenant(pool, tenantId, async (db) => {
+          const { rows } = await db.query<{ id: string; creds_enc: Buffer }>(
+            `SELECT id, creds_enc FROM crm_connections
+              WHERE kind = $1 AND status IN ('active', 'degraded') ORDER BY created_at ASC LIMIT 1`,
+            [kind],
+          );
+          return rows[0] ?? null;
+        });
+        if (!conn) {
+          await mark('failed', { kind, error: 'CRM не підключена' });
+          return;
+        }
+        const creds = decryptJson<BitrixCreds & { domain?: string; token?: string }>(masterKey, tenantId, conn.creds_enc);
+        if (kind === 'bitrix24') {
+          const link = await bitrixLink({ pool, masterKey, tenantId, rowId: conn.id, creds });
+          ref = await bitrixAttachRecording(link.call, rec.crm_module, rec.crm_record_id, comment, upload);
+        } else {
+          ref = await pipedriveAttachRecording(creds.domain ?? '', creds.token ?? '', rec.crm_record_id, upload);
+        }
+      }
+
+      await mark('sent', { kind, ref, error: null });
+      log('info', 'Запись разговора передана в CRM', { recordingId: rec.id, crm: kind });
+
+      if (rec.keep === 'crm') {
+        await storage.delete(rec.storage_key);
+        await withTenant(pool, tenantId, async (db) => {
+          await db.query(`UPDATE call_recordings SET storage_key = NULL WHERE id = $1`, [rec.id]);
+        });
+      }
+    } catch (err) {
+      const refused = err instanceof CrmError && err.code !== 'expired_token';
+      const text = err instanceof Error ? err.message : String(err);
+      log('warn', 'CRM не приняла запись разговора', { recordingId: rec.id, crm: kind, error: text.slice(0, 300) });
+      await mark('failed', { kind, error: (refused ? text : 'CRM не відповіла — спробуємо ще раз').slice(0, 300) });
+      // Отказ по существу повторять незачем; обрыв связи повторит очередь.
+      if (!refused) throw err;
+    }
+  }
+
+  /** Клиента только что завели в CRM: записи, которые его ждали, уходят следом. */
+  async function pushWaiting(tenantId: string, contactId: string): Promise<void> {
+    const ids = await withTenant(pool, tenantId, async (db) => {
+      const { rows } = await db.query<{ id: string }>(
+        `SELECT r.id FROM call_recordings r
+           JOIN conversations c ON c.id = r.conversation_id
+          WHERE c.contact_id = $1 AND r.crm_status IN ('no_record', 'pending') AND r.storage_key IS NOT NULL
+          ORDER BY r.created_at ASC LIMIT 20`,
+        [contactId],
+      );
+      return rows.map((r) => r.id);
+    }).catch(() => [] as string[]);
+    for (const id of ids) {
+      await pushRecording(tenantId, id).catch((err: unknown) =>
+        log('warn', 'Ожидавшая запись не ушла в CRM', { recordingId: id, error: String(err).slice(0, 200) }),
+      );
+    }
+  }
+
   return async function handleCrmSync(job: CrmSyncJob): Promise<void> {
+    if (job.kind === 'call_recording') {
+      if (job.recordingId) await pushRecording(job.tenantId, job.recordingId);
+      return;
+    }
+
     if (job.kind === 'openline' || job.kind === 'ol_delivered') {
       await openLine(job);
       return;
@@ -525,5 +681,6 @@ export function createCrmSync(deps: CrmDeps) {
       module: link.module,
       recordId: link.id,
     });
+    await pushWaiting(job.tenantId, job.contactId);
   };
 }

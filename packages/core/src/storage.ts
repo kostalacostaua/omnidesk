@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize, resolve } from 'node:path';
 
 /**
@@ -27,6 +27,8 @@ export interface StoredObject {
 export interface Storage {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<StoredObject | null>;
+  /** Удалить. Нет такого объекта — не ошибка: итог тот же. */
+  delete(key: string): Promise<void>;
   readonly kind: 'local' | 's3';
 }
 
@@ -76,6 +78,12 @@ class LocalStorage implements Storage {
     } catch {
       return null;
     }
+  }
+
+  async delete(key: string): Promise<void> {
+    const path = safeJoin(this.root, key);
+    await rm(path, { force: true });
+    await rm(path + '.type', { force: true });
   }
 }
 
@@ -222,6 +230,12 @@ class S3Storage implements Storage {
       contentType: res.headers.get('content-type') ?? 'application/octet-stream',
       size: buf.length,
     };
+  }
+
+  async delete(key: string): Promise<void> {
+    const { url, headers } = signV4(this.cfg, 'DELETE', key, Buffer.alloc(0));
+    const res = await fetch(url, { method: 'DELETE', headers });
+    if (!res.ok && res.status !== 404) throw new Error(`Не удалось удалить из S3: ${res.status}`);
   }
 }
 

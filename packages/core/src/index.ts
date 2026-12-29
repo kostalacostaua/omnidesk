@@ -22,6 +22,7 @@ export * from './whatsapp.js';
 export * from './wa-calls.js';
 export * from './call-log.js';
 export * from './outreach.js';
+export * from './call-recording.js';
 export * from './unread.js';
 export * from './custom.js';
 export * from './webchat.js';

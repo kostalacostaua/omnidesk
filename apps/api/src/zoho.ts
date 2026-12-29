@@ -57,6 +57,9 @@ const SCOPES = [
   'ZohoCRM.modules.products.READ',
   'ZohoCRM.modules.salesorders.ALL',
   'ZohoCRM.modules.deals.ALL',
+  // Запись разговора ложится вложением в карточку: права на вложения
+  // Zoho выдаёт отдельно от прав на сам модуль.
+  'ZohoCRM.modules.attachments.ALL',
   'ZohoCRM.settings.READ',
   'ZohoCRM.users.READ',
   'ZohoCRM.org.READ',

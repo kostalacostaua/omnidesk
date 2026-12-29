@@ -2730,6 +2730,21 @@ export const INBOX_HTML = `<!DOCTYPE html>
     transition:width .14s linear}
   .callc .cwarn{font-size:12.5px;line-height:1.4;color:var(--crit);margin-top:-6px}
   .calls-f{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .recset{margin-bottom:16px;padding:18px 20px}
+  .recset-h{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+  .recset-h b{font-size:15px}
+  .recset .hint{margin-top:6px;max-width:62ch}
+  .reccell{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:default}
+  .reccell .mini svg{width:14px;height:14px;margin-right:5px;vertical-align:-2px}
+  .rectag{font-size:12px;color:var(--t2);white-space:nowrap}
+  .rectag.ok{color:var(--t2)}
+  .rectag.warn{color:var(--warn)}
+  .rectag.bad{color:var(--crit)}
+  .recaud{height:34px;max-width:260px;vertical-align:middle}
+  .note.call .reccell{margin-top:8px}
+  .crec{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--crit);margin-right:10px;white-space:nowrap}
+  .crec i{width:8px;height:8px;border-radius:50%;background:var(--crit);animation:crecb 1.4s ease-in-out infinite}
+  @keyframes crecb{50%{opacity:.25}}
   .calls-f button{height:34px;padding:0 16px;border:0;border-radius:999px;background:var(--panel2);
     color:var(--t2);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .calls-f button.on{background:var(--t1);color:var(--panel)}
@@ -4038,7 +4053,8 @@ function loadThread(){
             : '') +
           '<span>· </span>' + esc(how) + '<span>· </span>' + by +
           esc(clockTime(m.sent_at)) + '</div>' +
-          (c.text ? esc(c.text) : '') + '</div>';
+          (c.text ? esc(c.text) : '') +
+          (m.recording ? recCell(m.recording) : '') + '</div>';
       }
 
       /* SMS — сообщение клиенту, поэтому пузырь и наша сторона. Но
@@ -4767,6 +4783,8 @@ function callAudioOpen(id, stream){
     cap.connect(mute);
     mute.connect(ctx.destination);
     play.connect(ctx.destination);
+    CALL.playNode = play;
+    callRecRemote();
     cap.port.onmessage = function(e){
       var pk = callPeak(e.data);
       if (pk > st.micPk) st.micPk = pk;
@@ -4931,6 +4949,7 @@ function callPeer(stream, live){
     a.srcObject = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
     var p = a.play();
     if (p && p.catch) p.catch(function(){});
+    callRecRemote();
   };
   pc.onconnectionstatechange = function(){
     if (pc !== CALL.pc) return;
@@ -4980,6 +4999,7 @@ function callAccept(id){
   callRing(false);
   paintCalls();
   var stream = null, pc = null;
+  if (CALLREC.record) callCtx();
   if (c.provider === 'tg'){
     callCtx();
     // Звонок Telegram принимает сервер: от браузера — только звук.
@@ -5055,7 +5075,8 @@ function callStart(convId){
   CALL.ask = null;
   CALL.st = callStatNew();
   // Нажатие — единственный момент, когда браузер даёт завести звук.
-  if (c.channel_type === 'telegram_user') callCtx();
+  // У Telegram через него идёт сам разговор, у WhatsApp — запись.
+  if (c.channel_type === 'telegram_user' || CALLREC.record) callCtx();
   renderHead();
   // Сначала спрашиваем, можно ли: WhatsApp даёт звонить клиенту
   // только с его согласия, и узнать об отказе лучше до микрофона.
@@ -5149,6 +5170,8 @@ function callHangup(){
 function callDrop(text){
   var conv = CALL.last && CALL.last.conversationId;
   callReport(true);
+  // До того, как закроется звук: запись берёт его из того же контекста.
+  callRecStop();
   var sheet = CALL.sheet;
   CALL.sheet = null;
   if (sheet) callSheetSave(sheet, true).then(function(ok){ if (ok) toast(L('Картку клієнта збережено')) });
@@ -5178,8 +5201,204 @@ function callLive(on){
   if (on){
     CALL.tick = setInterval(callClock, 1000);
     CALL.meter = setInterval(callMeter, 500);
+    callRecStart();
   }
   callClock();
+}
+
+/* ══════════════ Запись разговора ══════════════ */
+
+/* Записывает кабинет, а не сервер: голос звонка WhatsApp идёт между
+   браузером и Meta мимо нас, и услышать его больше негде. Микрофон и
+   голос собеседника сводятся в одну дорожку, после отбоя файл уходит
+   на сервер. Закрыли вкладку посреди разговора — записи не будет:
+   вместе с вкладкой пропадает и сам звонок. */
+var CALLREC = { record:false, keep:'both', crm:null };
+
+function callRecLoad(){
+  return api('/settings/calls/recording').then(function(d){
+    CALLREC.record = Boolean(d && d.record);
+    CALLREC.keep = (d && d.keep) || 'both';
+    CALLREC.crm = (d && d.crm) || null;
+  }).catch(function(){});
+}
+
+function callRecStart(){
+  if (!CALLREC.record || CALL.rec || !CALL.id || !CALL.stream || !window.MediaRecorder) return;
+  var type = recType();
+  if (!type) return;
+  callCtx();
+  var ctx = CALL.actx;
+  if (!ctx || !ctx.createMediaStreamDestination) return;
+  try {
+    var dest = ctx.createMediaStreamDestination();
+    ctx.createMediaStreamSource(CALL.stream).connect(dest);
+    var mr = new MediaRecorder(dest.stream, { mimeType: type, audioBitsPerSecond: 24000 });
+    var rec = { mr: mr, chunks: [], type: type.split(';')[0], id: CALL.id, began: Date.now(),
+      ctx: ctx, dest: dest, remote: false };
+    mr.ondataavailable = function(e){ if (e.data && e.data.size) rec.chunks.push(e.data) };
+    mr.start(5000);
+    CALL.rec = rec;
+    callRecRemote();
+    if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(function(){});
+  } catch (e) { CALL.rec = null }
+}
+
+/* Голос собеседника появляется не одновременно с началом записи:
+   у WhatsApp — когда браузер получит дорожку, у Telegram — когда
+   заведётся узел воспроизведения. Подключаем, как только оба готовы. */
+function callRecRemote(){
+  var r = CALL.rec;
+  if (!r || r.remote) return;
+  try {
+    if (CALL.prov === 'tg'){
+      if (!CALL.playNode) return;
+      CALL.playNode.connect(r.dest);
+    } else {
+      var a = el('callAudio');
+      if (!a || !a.srcObject) return;
+      r.ctx.createMediaStreamSource(a.srcObject).connect(r.dest);
+    }
+    r.remote = true;
+  } catch (e) {}
+}
+
+function callRecStop(){
+  var r = CALL.rec;
+  CALL.rec = null;
+  CALL.playNode = null;
+  if (!r) return;
+  var secs = Math.round((Date.now() - r.began) / 1000);
+  r.mr.onstop = function(){
+    // Две секунды — это не разговор, а случайно снятая трубка.
+    if (secs < 2 || !r.chunks.length) return;
+    callRecSend(r.id, new Blob(r.chunks, { type: r.type }), secs, 0);
+  };
+  try { r.mr.stop() } catch (e) {}
+}
+
+/* Файл уходит самим звуком. Отметка о звонке появляется в ленте через
+   секунду-другую после отбоя, и сервер может её ещё не видеть —
+   поэтому отказ «звонок не найден» и сбой связи повторяем. */
+function callRecSend(id, blob, secs, n){
+  var again = function(){
+    if (n < 4) setTimeout(function(){ callRecSend(id, blob, secs, n + 1) }, 4000 * (n + 1));
+    else toast(L('Запис розмови не зберігся'));
+  };
+  fetch('/calls/' + encodeURIComponent(id) + '/recording?seconds=' + secs, {
+    method:'POST', headers:{ Authorization:'Bearer ' + TOKEN, 'content-type': blob.type }, body: blob
+  }).then(function(r){
+    if (r.ok){
+      if (el('app').dataset.view === 'calls') tabCalls();
+      else if (current) loadThread();
+      return;
+    }
+    if (r.status === 404 || r.status >= 500) again();
+    else if (r.status !== 409) toast(L('Запис розмови не зберігся'));
+  }).catch(again);
+}
+
+/* Послушать запись. Файл закрыт входом, а тегу audio заголовок с
+   ключом не передать — поэтому забираем его запросом и отдаём плееру
+   уже как локальный объект. */
+function recPlay(id, host){
+  if (!host || host.dataset.busy) return;
+  host.dataset.busy = '1';
+  host.textContent = L('завантажуємо…');
+  fetch('/calls/recordings/' + encodeURIComponent(id) + '/audio', { headers:{ Authorization:'Bearer ' + TOKEN } })
+    .then(function(r){ if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+    .then(function(b){
+      var a = document.createElement('audio');
+      a.controls = true;
+      a.className = 'recaud';
+      a.src = URL.createObjectURL(b);
+      host.textContent = '';
+      host.appendChild(a);
+      var p = a.play();
+      if (p && p.catch) p.catch(function(){});
+    })
+    .catch(function(e){
+      delete host.dataset.busy;
+      host.textContent = String(e.message) === '410' ? L('запис уже лише в CRM') : L('не вдалося завантажити');
+    });
+}
+
+function crmTitle(k){ return k === 'bitrix24' ? 'Bitrix24' : k === 'pipedrive' ? 'Pipedrive' : k === 'zoho' ? 'Zoho CRM' : 'CRM' }
+
+/* Где запись и что с ней: кнопка «слухати», пока файл у нас, и одна
+   строка про CRM — передано, ждёт клиента в CRM или CRM отказала. */
+function recCell(rec){
+  if (!rec) return '<span class="dim">—</span>';
+  var crm = rec.crm === 'sent' ? '<span class="rectag ok">' + esc(L('у ') + crmTitle(rec.crmKind)) + '</span>'
+    : rec.crm === 'pending' ? '<span class="rectag">' + esc(L('передаємо в CRM…')) + '</span>'
+    : rec.crm === 'no_record' ? '<span class="rectag warn" title="' + esc(L('Запис піде в CRM, щойно клієнта там заведуть')) + '">' +
+        esc(L('клієнта немає в CRM')) + '</span>'
+    : rec.crm === 'failed' ? '<span class="rectag bad" title="' + esc(rec.error || '') + '">' + esc(L('CRM не прийняла')) + '</span>' +
+        '<button class="ghost mini" data-recrm="' + esc(rec.id) + '">' + esc(L('ще раз')) + '</button>'
+    : '';
+  return '<div class="reccell">' +
+    (rec.here
+      ? '<span class="rechost"><button class="ghost mini" data-recplay="' + esc(rec.id) + '">' + icon('play') + esc(L('Слухати')) + '</button></span>'
+      : '') + crm + '</div>';
+}
+
+function recWire(root){
+  Array.prototype.forEach.call(root.querySelectorAll('[data-recplay]'), function(b){
+    b.onclick = function(ev){ ev.stopPropagation(); recPlay(b.dataset.recplay, b.parentNode) };
+  });
+  Array.prototype.forEach.call(root.querySelectorAll('[data-recrm]'), function(b){
+    b.onclick = function(ev){
+      ev.stopPropagation();
+      busy(b, true);
+      api('/calls/recordings/' + encodeURIComponent(b.dataset.recrm) + '/crm', { method:'POST' })
+        .then(function(){ toast(L('Передаємо запис у CRM')); setTimeout(function(){ if (el('app').dataset.view === 'calls') tabCalls() }, 2500) })
+        .catch(function(){ busy(b, false); toast(L('Не вдалося передати запис')) });
+    };
+  });
+  Array.prototype.forEach.call(root.querySelectorAll('.reccell, .recaud'), function(n){
+    n.onclick = function(ev){ ev.stopPropagation() };
+  });
+}
+
+/* Настройка записи — на странице журнала: там же, где записи потом
+   слушают. Видит её администратор. */
+function recSettings(){
+  if (!isAdmin()) return '';
+  var noCrm = !CALLREC.crm;
+  return '<div class="card recset">' +
+    '<div class="recset-h"><div><b>' + esc(L('Запис розмов')) + '</b>' +
+      '<div class="hint">' + esc(L('Кабінет записує розмову, поки дзвінок іде у цій вкладці: голос оператора і клієнта в одному файлі. Попереджайте клієнтів про запис — у більшості країн це обовʼязково.')) + '</div></div>' +
+      '<input type="checkbox" class="sw" role="switch" id="recSw"' + (CALLREC.record ? ' checked' : '') + '></div>' +
+    (CALLREC.record
+      ? '<div class="fld2" style="margin-top:12px"><label>' + esc(L('Де зберігати')) + '</label>' +
+        '<select id="recKeep"' + (noCrm ? ' disabled' : '') + '>' +
+          (noCrm
+            ? '<option>' + esc(L('У кабінеті')) + '</option>'
+            : '<option value="both"' + (CALLREC.keep !== 'crm' ? ' selected' : '') + '>' + esc(L('У CRM і в кабінеті')) + '</option>' +
+              '<option value="crm"' + (CALLREC.keep === 'crm' ? ' selected' : '') + '>' + esc(L('Лише в CRM')) + '</option>') +
+        '</select></div>' +
+        '<div class="hint">' + esc(noCrm
+          ? L('CRM не підключена, тому записи лежать лише в кабінеті. Підключіть CRM — і запис потраплятиме в картку клієнта.')
+          : CALLREC.keep === 'crm'
+          ? L('Запис іде в картку клієнта у ') + crmTitle(CALLREC.crm) + L(' і після цього видаляється з кабінету. Поки CRM його не прийняла, він лежить тут.')
+          : L('Запис іде в картку клієнта у ') + crmTitle(CALLREC.crm) + L(' і лишається в кабінеті — його можна слухати з журналу й з розмови.')) + '</div>'
+      : '') +
+    '<div class="err" id="recErr"></div></div>';
+}
+
+function recSettingsWire(){
+  var save = function(){
+    var keep = el('recKeep') && !el('recKeep').disabled ? el('recKeep').value : 'both';
+    return api('/settings/calls/recording', { method:'PUT', body:{ record: el('recSw').checked, keep: keep } })
+      .then(function(d){
+        CALLREC.record = Boolean(d.record); CALLREC.keep = d.keep; CALLREC.crm = d.crm || null;
+        toast(CALLREC.record ? L('Розмови записуються') : L('Запис розмов вимкнено'));
+        tabCalls();
+      })
+      .catch(function(){ if (el('recErr')) el('recErr').textContent = L('Не вдалося зберегти') });
+  };
+  if (el('recSw')) el('recSw').onchange = save;
+  if (el('recKeep')) el('recKeep').onchange = save;
 }
 
 function callClock(){
@@ -5281,8 +5500,10 @@ function paintCalls(){
     var sub = talking ? L('Розмова') + ' · ' + callChName(m)
       : CALL.dir === 'in' ? L('Зʼєднуємо…')
       : m.remoteRinging ? L('Йдуть гудки…') : L('Дзвонимо…');
-    key += 'me:' + CALL.id + ':' + (talking ? 1 : 0) + ':' + (m.remoteRinging ? 1 : 0) + ':' + (CALL.muted ? 1 : 0) + '|';
+    key += 'me:' + CALL.id + ':' + (talking ? 1 : 0) + ':' + (m.remoteRinging ? 1 : 0) + ':' + (CALL.muted ? 1 : 0) +
+      ':' + (CALL.rec ? 'r' : '') + '|';
     html += '<div class="callc">' + callWho(m) + '<span>' + esc(sub) + '</span></div>' +
+      (talking && CALL.rec ? '<div class="crec" title="' + esc(L('Розмова записується')) + '"><i></i>' + esc(L('запис')) + '</div>' : '') +
       (talking ? '<div class="ct" id="callT">0:00</div>' : '') + '</div>' +
       (talking
         ? '<div class="clv" title="' + esc(L('Рівень мікрофона')) + '"><i id="callLvl"></i></div>' +
@@ -5551,7 +5772,7 @@ function tabCalls(more){
         '<td style="font-variant-numeric:tabular-nums">' + esc(callLen(r.seconds)) + '</td>' +
         '<td>' + esc(r.channelName || CH[r.channelType] || '') + '</td>' +
         '<td>' + esc(r.userName || '—') + '</td>' +
-        '<td class="dim" title="' + esc(L('Запис розмов зʼявиться тут пізніше')) + '">—</td></tr>';
+        '<td>' + recCell(r.recording) + '</td></tr>';
     }).join('');
 
     var pill = function(k, t){
@@ -5559,6 +5780,7 @@ function tabCalls(more){
     };
     pageBox().innerHTML = '<div class="pg">' +
       pageHead(L('Дзвінки'), esc(L('Усі дзвінки компанії: коли, з ким і скільки тривала розмова.'))) +
+      recSettings() +
       '<div class="calls-f">' + pill('', L('Усі')) + pill('in', L('Вхідні')) + pill('out', L('Вихідні')) +
         pill('missed', L('Пропущені')) + '</div>' +
       '<div class="card">' +
@@ -5579,6 +5801,8 @@ function tabCalls(more){
       tr.onclick = function(){ setView('chats'); openConv(tr.dataset.conv) };
     });
     if (el('callsMore')) el('callsMore').onclick = function(){ tabCalls(true) };
+    recWire(pageBox());
+    recSettingsWire();
     paintAvatars();
     callNav();
   }).catch(function(){
@@ -11668,7 +11892,7 @@ function pageIntegrations(){
                  где угодно, кроме этого места. */
               (z.stale
                 ? L('<div class="int-s" style="white-space:normal;color:var(--warn)">Ця організація ') +
-                  L('підключена до появи товарів і замовлень: Zoho видала менше прав, ніж треба. ') +
+                  L('підключена до появи нових можливостей — товарів, замовлень чи записів розмов: Zoho видала менше прав, ніж треба. ') +
                   L('Натисніть «Увійти через Zoho» тим самим акаунтом — права оновляться.</div>')
                 : '') +
               '</div>' +
@@ -15049,6 +15273,7 @@ var ICONS = {
   bellOff:'<path d="M13.7 21a2 2 0 0 1-3.4 0M18.6 13A17 17 0 0 1 18 8a6 6 0 0 0-9.3-5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M2 2l20 20"/>',
   exit:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   clip:'<path d="M21 12.8l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 1 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
+  play:'<path d="M8 5.500v13l10.500-6.500z"/>',
   mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
   bolt:'<path d="M13 2L4.1 13.3a.7.7 0 0 0 .5 1.2H11l-1 8.5 8.9-11.3a.7.7 0 0 0-.5-1.2H12z"/>',
   plug:'<path d="M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0zM12 18v3"/>',
@@ -17062,6 +17287,7 @@ function start(){
     if (AI.ready && current) renderComposer(true);
   }).catch(function(){});
   smsLoad();
+  callRecLoad();
   sttLoad();
   npLoad();
 
